@@ -1,0 +1,49 @@
+---
+title: "GeoMx WTA MEL TMA Review"
+author: "ziyinhuang96"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+## Introduction
+This document provides an overview and analysis of the GeoMx WTA MEL TMA data. The purpose is to evaluate the tumor microenvironment, assess gene expression profiles, and visualize key insights.
+
+## Load Necessary Libraries
+```{r load-libraries}
+# This chunk loads the libraries needed for analysis
+library(ggplot2)  # For data visualization
+library(dplyr)    # For data manipulation
+library(pheatmap) # For creating heatmaps
+```
+
+## Load the Data
+```{r load-data}
+# This chunk reads the data file and stores it in a dataframe
+data <- read.csv("path/to/data.csv")
+# Here, we assume the data is in CSV format
+```
+
+## Data Overview
+```{r data-overview}
+# This chunk provides a summary of the data
+summary(data)  # Displays summary statistics for each column
+```
+
+## Data Processing
+```{r data-processing}
+# This chunk preprocesses the data by filtering and transforming it
+clean_data <- data %>%
+  filter(!is.na(expression)) %>%  # Remove NA values in expression column
+  mutate(log_expr = log2(expression + 1))  # Log-transform expression data
+```
+
+## Visualization
+```{r visualization}
+# This chunk creates a heatmap of the gene expression data
+pheatmap(clean_data[ , -1],  # Exclude the first column (gene names)
+         show_rownames = TRUE,
+         cluster_cols = TRUE)
+```
+
+## Conclusion
+This review outlines the methodology and initial findings of the GeoMx WTA MEL TMA data analysis. Further analyses can lead to insights into therapeutic targets and disease mechanisms.

@@ -1,49 +1,5096 @@
 ---
-title: "GeoMx WTA MEL TMA Review"
-author: "ziyinhuang96"
-date: "`r Sys.Date()`"
-output: html_document
+title: "gmb_mel_tma_wta"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{gmb_mel_tma_wta}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
 ---
 
-## Introduction
-This document provides an overview and analysis of the GeoMx WTA MEL TMA data. The purpose is to evaluate the tumor microenvironment, assess gene expression profiles, and visualize key insights.
+# Setup
 
-## Load Necessary Libraries
-```{r load-libraries}
-# This chunk loads the libraries needed for analysis
-library(ggplot2)  # For data visualization
-library(dplyr)    # For data manipulation
-library(pheatmap) # For creating heatmaps
+```{r setup, include = FALSE}
+# cran packages
+library(ppcor)
+library(tidyverse)
+library(readxl)
+library(writexl)
+library(factoextra)
+library(umap)
+library(survival)
+library(survminer)
+library(patchwork)
+library(ggrepel)
+library(ggridges)
+library(pheatmap)
+library(igraph)
+library(clusterProfiler)
+library(clustree)
+library(forestmodel)
+library(cmprsk)
+
+# bioconductor packages
+library(limma)
+library(fgsea)
+library(GSVA)
+library(singscore)
+library(biomaRt)
+library(xCell)
+
+# custom packages
+# devtools::install_github("ebecht/MCPcounter",ref="master", subdir="Source")
+library(MCPcounter)
+
+library(devtools)
+# stgeomx_path <- "C:/Users/Lenovo/Desktop/stgeomx-main/stgeomx-main"
+# devtools::load_all(path=stgeomx_path)
+library(stgeomx)
+
 ```
 
-## Load the Data
-```{r load-data}
-# This chunk reads the data file and stores it in a dataframe
-data <- read.csv("path/to/data.csv")
-# Here, we assume the data is in CSV format
+## Input files and parameter settings
+
+```{r input files, include=FALSE}
+
+# master directory
+working_dir <- "D:/University of Michigan Dropbox/MED-mctp-iyerlab/projects/st_mel/manuscript/submission_2024-11-25"
+
+# input directories
+geomx_dir <- file.path(working_dir, "geomx")
+data_dir <- file.path(working_dir, "external_data")
+
+# melanoma tma wta data
+geomx_mel_xlsx <- file.path(geomx_dir, "mel_tma_wta_2022-10-25.xlsx")
+# sample annotation file
+geomx_mel_annot_xlsx <- file.path(geomx_dir, "mel_tma_annot_2024-03-19.xlsx")
+
+
+# WTA PKC file
+wta_pkc_file <- file.path(geomx_dir, "Hs_R_NGS_WTA_v1.0.pkc")
+rimm_geomx_dcc_tar <- file.path(geomx_dir, "GSE233305_RAW.tar")
+rimm_geomx_annot_xlsx <- file.path(geomx_dir, "GSE233305_rimm_mel_annot_2024-09-23.xlsx")
+
+# human protein atlas melanoma signatures
+hpa_path_file <- file.path(data_dir, "hpa_pathology.tsv")
+spatial_decon_skin_profile <- file.path(data_dir, "Skin_HCA.RData")
+
+# tcga cell mel gene sets
+tcga_cell_mel_xlsx <- file.path(data_dir, "tcga_cell_melanoma_sig.xlsx")
+# garg et al cam 121 gene signature
+garg_cam121_xlsx <- file.path(data_dir, "garg_cam121_signature.xlsx")
+# gerami et al gene signature
+gerami_ccr_sig_xlsx <- file.path(data_dir, "gerami_ccr_signature.xlsx")
+# bakr et al mps45 signature
+bakr_mps45_xlsx <- file.path(data_dir, "bakr_table_s6_mps_45.xlsx")
+# suresh et al metastatic signature
+suresh_meta_sig_xlsx <- file.path(data_dir, "suresh_cancer_discov_suppst1.xlsx")
+# tirosh et al scrna-seq gene sets
+tirosh_mitf_gene_set_xlsx <- file.path(data_dir, "tirosh_mitf_gs_table_s7.xlsx")
+tirosh_axl_gene_set_xlsx <- file.path(data_dir, "tirosh_axl_gs_table_s8.xlsx")
+# balderson meta-analysis of melanoma transcriptional states
+balderson_de_analysis_xlsx <- file.path(data_dir, "balderson_table_s1.xlsx")
+#tsoi single-cell melanoma signatures
+tsoi_mel_sc_sig_xlsx <- file.path(data_dir, "Tsoi_mel_sc_signatures.xlsx")
+#Pozniak TCF4 single-cell melanoma signatures
+pozniak_mel_sc_sig_xlsx <- file.path(data_dir,"Pozniak_TCF4_table_s3.xlsx")
+#Hu mel aggregated signatures
+hu_mel_ag_xlsx <- file.path(data_dir,"Hu_aggregate_table_s3.xlsx")
+
+# qc parameters
+geomx_negprobe_lod_quantile = 0.9
+geomx_min_counts = 500000
+geomx_min_auc = 0.60
+geomx_aoi_min_frac_expr = 0.2
+geomx_gene_min_frac_expr = 0.1
+
+# normalization
+norm_method = "qn"
+bgcorrect_method = "qq"
+bgcorrect_bw_adjust = 2
+bgcorrect_bg_quant = 0.5
+
+# de parameters
+de_padj_cutoff <- 0.05
+de_log2fc_cutoff <- 1
+
+# gsea params
+gsea_padj_cutoff <- 0.05
+gsea_log2fc_cutoff <- 1
+
+# highly variable gene params
+nhvg <- 1000
+hvg_min_var_quantile <- 0.01
+hvg_loess_span <- 0.5
+
+# gsva params
+xcell_rnaseq <- TRUE
+
+# survival analysis minimum proportion of samples in each group
+surv_minprop <- 0.2
+
+# results
+results_dir <- file.path(working_dir, "results_resubmission")
+plot_dir <- file.path(results_dir, "plots")
+gsea_plot_dir <- file.path(results_dir, "gsea_plots")
+surv_plot_dir <- file.path(results_dir, "surv_plots")
+time_plot_dir <- file.path(results_dir, "time_plots")
+pca_plot_dir <- file.path(results_dir, "pca_plots")
+
+for (d in c(results_dir, plot_dir, gsea_plot_dir, surv_plot_dir, time_plot_dir, pca_plot_dir)) {
+  if (!dir.exists(d)) {
+    dir.create(d)
+  }
+}
+
+# intermediate results
+cor_res_file <- file.path(results_dir, "cor_res.rds")
+
+# tmp dir for extracting dcc files
+dcc_dir <- file.path(working_dir, "dcc")
+
 ```
 
-## Data Overview
-```{r data-overview}
-# This chunk provides a summary of the data
-summary(data)  # Displays summary statistics for each column
+## Color scales for plots
+
+```{r color scales, include=FALSE}
+
+color_scales = list(
+  sample_type = c(primary="#ae00ff", it="#0055ff", ln="#feca03", met="#ff0000"),
+  lymph_node = c("0"="#eeeeee", "1"="#222222"),
+  distant_mets = c("0"="#eeeeee", "1"="#222222"),
+  it_only = c(othermets="#eeeeee", itonly="#222222"),
+  os_bin_name = c("<5yrs"="#ff0000", "<10yrs"="#00ffff", ">10yrs"="#0000ff"),
+  prognostic = c(no="#aaaaaa", fav="#00FFFF", unfav="#FFFF00", na="#FFFFFF")
+)
+
 ```
 
-## Data Processing
-```{r data-processing}
-# This chunk preprocesses the data by filtering and transforming it
-clean_data <- data %>%
-  filter(!is.na(expression)) %>%  # Remove NA values in expression column
-  mutate(log_expr = log2(expression + 1))  # Log-transform expression data
+
+# Functions
+
+## Correlation analysis functions
+
+```{r cor analysis functions, include=FALSE}
+
+cor_select_cutoff <- function(y, cor.r.cutoff=0.5, cor.method="spearman") {
+  r <- cor(y, y, method = cor.method)
+  diag(r) <- NA
+  rowmax <- apply(r, 1, function(x) { max(abs(x), na.rm=TRUE) })
+  cols <- names(rowmax[rowmax > cor.r.cutoff])
+  return(y[, cols])
+}
+
+cor_compute <- function(x, y, nperms, cor.method = "spearman") {
+  # setup
+  ncol_x <- ncol(x)
+  ncol_y <- ncol(y)
+  nsamples <- nrow(x)
+  pvals <- array(data = 0, dim = c(ncol_x, ncol_y), dimnames = list(colnames(x), colnames(y)))
+  # compute correlation  
+  r <- cor(x, y, method = cor.method)
+  # generate null correlation distribution
+  for (i in 1:nperms) {
+    r_i <- cor(x, y[sample(nsamples), ], method = cor.method)
+    pvals <- pvals + (r_i >= r)
+    if (i %% 100 == 0) {
+      print(i)
+      flush.console()
+    }
+  }
+  pvals <- pvals / nperms
+  pvals <- 2 * pmin(pvals, 1 - pvals)
+  return(list(r = r, pvals = pvals))
+}
+
+cor_pivot_longer <- function(res, row.var="row", col.var="col") {
+  # convert from matrix to table
+  x <- as_tibble(res$r, rownames=row.var) %>% 
+    pivot_longer(cols=colnames(res$r), names_to=col.var, values_to="cor")
+  y <- as_tibble(res$pvals, rownames=row.var) %>% 
+    pivot_longer(cols=colnames(res$pvals), names_to=col.var, values_to="pval")
+  tbl <- bind_cols(x, pval=y$pval)
+  return(tbl)
+}
+
+filter_symmetric_edges <- function(edge_tbl) {
+  edge_tbl <- edge_tbl %>% 
+    dplyr::filter(source != target) %>%
+    dplyr::mutate(keyless = if_else(source < target, source, target),
+                  keygreater = if_else(source < target, target, source)) %>% 
+    dplyr::distinct(keyless, keygreater, .keep_all = TRUE) %>%
+    dplyr::select(-keyless, -keygreater)
+  return(edge_tbl)
+}
+
+cor_to_edges <- function(res, row.var="source", col.var="target") {
+  edges <- cor_pivot_longer(res, row.var, col.var)
+  edges <- filter_symmetric_edges(edges)
+  edges <- edges %>% mutate(
+    dir = if_else(cor >= 0, "up", "dn"),
+    padj = p.adjust(pval, method = "fdr")
+  )
+  edges <- edges %>% 
+    dplyr::group_by(!!sym(row.var)) %>%
+    dplyr::mutate(
+      rankup = min_rank(-cor),
+      rankdn = min_rank(cor)
+    ) %>%
+    dplyr::ungroup()
+  return(edges)
+}
+
+cor_select_pos_cutoff <- function(y, cor.r.cutoff=0.5, cor.method="spearman") {
+  r <- cor(y, y, method = cor.method)
+  diag(r) <- NA
+  rowmax <- apply(r, 1, function(x) { max(x, na.rm=TRUE) })
+  cols <- names(rowmax[rowmax > cor.r.cutoff])
+  return(y[, cols])
+}
+
 ```
 
-## Visualization
-```{r visualization}
-# This chunk creates a heatmap of the gene expression data
-pheatmap(clean_data[ , -1],  # Exclude the first column (gene names)
-         show_rownames = TRUE,
-         cluster_cols = TRUE)
+## Plotting functions
+
+```{r helper functions, include=FALSE}
+
+# heatmap functions
+plot_pheatmap <- function(m, 
+                          annot_col, 
+                          annot_row, 
+                          annot_colors,
+                          filename, width, height,
+                          xmin=-6, xmax=6) {
+  pheatmap(m,
+           scale = "none",
+           color = colorRampPalette(c("navy", "white", "firebrick3"))(50),
+           breaks = seq(xmin, xmax, length.out=51),
+           annotation_col = annot_col,
+           annotation_row = annot_row,
+           annotation_colors = annot_colors,
+           border_color = NA,
+           cluster_rows = TRUE,
+           cluster_cols = TRUE,
+           clustering_distance_rows = "euclidean",
+           clustering_distance_cols = "euclidean",
+           clustering_method = "ward.D2",
+           fontsize_row = 6,
+           fontsize_col = 6,
+           filename = filename, 
+           width = width,
+           height = height)
+}
+
+save_pheatmap_pdf <- function(x, filename, width=7, height=7) {
+  stopifnot(!missing(x))
+  stopifnot(!missing(filename))
+  pdf(filename, width=width, height=height)
+  grid::grid.newpage()
+  grid::grid.draw(x$gtable)
+  dev.off()
+}
+
+plot_gene <- function(s, x, gene, aes_x, aes_color) {
+  exprs <- unlist(x[gene, ])
+  x <- s %>% add_column(gene = exprs)
+  p <- ggplot(x, aes(x={{ aes_x }}, y=gene, fill={{aes_color}})) +
+    geom_boxplot(outlier.shape = NA, width=0.75) +
+#    geom_violin(scale="width", width=0.5) +
+    geom_point(position = position_jitterdodge(jitter.width = 0.2, dodge.width = 0.5)) +
+    ggtitle(paste0("Gene: ", gene)) +
+    theme_minimal() + 
+    theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) +
+    theme(axis.line = element_line(color = "black"))
+  return(p)
+}
+
+plot_gene2 <- function(s, x, gene, aes_x, aes_color) {
+  exprs <- unlist(x[gene, ])
+  x <- s %>% add_column(gene = exprs)
+  p <- ggplot(x, aes(x={{aes_x}}, y=gene, fill={{aes_color}})) +
+    geom_boxplot(outlier.shape=NA, width=0.75) +
+    geom_point(position=position_jitterdodge(jitter.width=0.1), 
+               aes(group={{aes_color}}), pch=21) +
+    ggtitle(paste0("Gene: ", gene)) +
+    theme_bw() + 
+    theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) +
+    theme(axis.line = element_line(color = "black"))
+  return(p)
+}
+
+
+mytheme <- function(p) {
+  p + theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) + 
+  theme(legend.title = element_text(size=8), 
+        legend.text = element_text(size=7))
+}
+
 ```
 
-## Conclusion
-This review outlines the methodology and initial findings of the GeoMx WTA MEL TMA data analysis. Further analyses can lead to insights into therapeutic targets and disease mechanisms.
+
+## DE Functions
+
+```{r de functions}
+
+run_limma_trend <- function(y, design, contrasts, padj_cutoff, log2fc_cutoff) {
+  fit <- lmFit(y, design)
+  fit <- contrasts.fit(fit, contrasts)
+  fit <- eBayes(fit, trend=TRUE)
+
+  x <- NULL
+  for (coef in colnames(contrasts)) {
+    res <- topTable(fit, coef=coef, number=Inf, sort.by="none")
+    res <- as_tibble(res, rownames="gene")
+    res <- res %>%
+      dplyr::select(gene,
+             log2fc=logFC,
+             avgexpr=AveExpr,
+             pval=P.Value,
+             padj=adj.P.Val) %>%
+      mutate(de = case_when(padj > padj_cutoff ~ "no",
+                            log2fc < -log2fc_cutoff ~ "dn",
+                            log2fc > log2fc_cutoff ~ "up",
+                            TRUE ~ "no"),
+             contrast = coef)
+    x <- bind_rows(x, res)
+  }
+  return(x)
+}
+
+```
+
+
+## survival analysis functions
+
+```{r survival analysis functions}
+
+survival_stratify_coxph <- function(tbl, minprop=0.20) {
+  # determine the optimal cutpoint of variables
+  res.cut <- survminer::surv_cutpoint(tbl, 
+                                      time="os_years", 
+                                      event="vital_status", 
+                                      variables=c("score"), 
+                                      minprop=minprop)
+  # categorize samples as low or high
+  res.cat <- survminer::surv_categorize(res.cut)
+  res.cat.table <- table(res.cat$score)
+  x <- dplyr::bind_cols(tbl, survcat=res.cat$score)
+  
+  # average expression of high and low categories
+  avgexprbycat <- dplyr::group_by(x, survcat) %>% 
+    dplyr::summarize(mean=mean(score))
+  avghigh <- dplyr::filter(avgexprbycat, survcat=="high") %>% pull(mean)
+  avglow <- dplyr::filter(avgexprbycat, survcat=="low") %>% pull(mean)
+
+  # survminer fit
+  fit <- surv_fit(Surv(os_years, vital_status) ~ survcat, data=x)
+  m <- surv_median(fit)
+  m <- as_tibble(m) %>% 
+    dplyr::rename(surv_median = median,
+                  surv_median_lowerci = lower,
+                  surv_median_upperci = upper) %>%
+    mutate(strata = gsub("survcat=", "", strata)) %>%
+    pivot_wider(names_from="strata", 
+                values_from=c(surv_median, surv_median_lowerci, surv_median_upperci)) %>%
+    mutate(surv_median_diff = surv_median_high - surv_median_low)
+  
+  # coxph model
+  fit <- coxph(Surv(os_years, vital_status) ~ survcat, data=x)
+  sfit <- summary(fit)
+  logrank_test <- sfit$sctest["test"]
+  logrank_pval <- sfit$sctest["pvalue"]
+  #coxph_coef <- sfit$coefficients[,"coef"]
+  #coxph_z <- sfit$coefficients[,"z"]
+  #coxph_p <- sfit$coefficients[,"Pr(>|z|)"]
+  coxph_lower95 <- sfit$conf.int[,"lower .95"]
+  coxph_upper95 <- sfit$conf.int[,"upper .95"]
+  
+  # "coef", "exp(coef)", "se(coef)", "z", "Pr(>|z|)"
+  res.coef <- sfit$coefficients
+  colnames(res.coef) <- c("coxph_coef", "coxph_exp_coef", "coxph_se", "coxph_z", "coxph_p")
+  res <- bind_cols(minprop=res.cut$minprop,
+                   nhigh=res.cat.table["high"],
+                   nlow=res.cat.table["low"],
+                   avghigh=avghigh,
+                   avglow=avglow,
+                   cutpoint=res.cut$score$estimate,
+                   res.coef,
+                   coxph_lower95=coxph_lower95,
+                   coxph_upper95=coxph_upper95,
+                   logrank_test=logrank_test,
+                   logrank_pval=logrank_pval,
+                   m)
+  return(res)
+}
+
+
+survival_run_batch <- function(sample_tbl, score_matrix, minprop) {
+  res <- NULL
+  for (rowname in rownames(score_matrix)) {
+    tbl <- bind_cols(sample_tbl, score=score_matrix[rowname,])
+    tryCatch(
+      {
+        x <- survival_stratify_coxph(tbl, minprop=minprop)
+        x <- bind_cols(variable=rowname, x)
+        res <- bind_rows(res, x)
+      },
+      error = function(e) {
+        message('An Error Occurred')
+        print(rowname)
+        print(e)
+      }
+    )
+  }
+  res$logrank_padj <- p.adjust(res$logrank_pval, method="fdr")
+  res$coxph_padj <- p.adjust(res$coxph_p, method="fdr")
+  res <- res %>% mutate(
+    prognosis = if_else(logrank_padj < 0.05, if_else(coxph_coef < 0, "poor", "good"), "no")
+  )
+  return(res)
+}
+
+
+survival_groups_pval <- function(sample, name) {
+  formula <- as.formula(paste("Surv(os_years, vital_status) ~", name))
+  fitd <- survival::survdiff(formula, data = sample, na.action = na.exclude)
+  p.val <- 1 - pchisq(fitd$chisq, length(fitd$n) - 1)
+  return(p.val)
+}
+
+
+
+survival_stratify_coxph_MSS <- function(tbl, minprop=0.20) {
+  # determine the optimal cutpoint of variables
+  res.cut <- survminer::surv_cutpoint(tbl, 
+                                      time="os_years", 
+                                      event="MSS", 
+                                      variables=c("score"), 
+                                      minprop=minprop)
+  # categorize samples as low or high
+  res.cat <- survminer::surv_categorize(res.cut)
+  res.cat.table <- table(res.cat$score)
+  x <- dplyr::bind_cols(tbl, survcat=res.cat$score)
+  
+  # average expression of high and low categories
+  avgexprbycat <- dplyr::group_by(x, survcat) %>% 
+    dplyr::summarize(mean=mean(score))
+  avghigh <- dplyr::filter(avgexprbycat, survcat=="high") %>% pull(mean)
+  avglow <- dplyr::filter(avgexprbycat, survcat=="low") %>% pull(mean)
+
+  # survminer fit
+  fit <- surv_fit(Surv(os_years, MSS) ~ survcat, data=x)
+  m <- surv_median(fit)
+  m <- as_tibble(m) %>% 
+    dplyr::rename(surv_median = median,
+                  surv_median_lowerci = lower,
+                  surv_median_upperci = upper) %>%
+    mutate(strata = gsub("survcat=", "", strata)) %>%
+    pivot_wider(names_from="strata", 
+                values_from=c(surv_median, surv_median_lowerci, surv_median_upperci)) %>%
+    mutate(surv_median_diff = surv_median_high - surv_median_low)
+  
+  # coxph model
+  fit <- coxph(Surv(os_years, MSS) ~ survcat, data=x)
+  sfit <- summary(fit)
+  logrank_test <- sfit$sctest["test"]
+  logrank_pval <- sfit$sctest["pvalue"]
+  #coxph_coef <- sfit$coefficients[,"coef"]
+  #coxph_z <- sfit$coefficients[,"z"]
+  #coxph_p <- sfit$coefficients[,"Pr(>|z|)"]
+  coxph_lower95 <- sfit$conf.int[,"lower .95"]
+  coxph_upper95 <- sfit$conf.int[,"upper .95"]
+  
+  # "coef", "exp(coef)", "se(coef)", "z", "Pr(>|z|)"
+  res.coef <- sfit$coefficients
+  colnames(res.coef) <- c("coxph_coef", "coxph_exp_coef", "coxph_se", "coxph_z", "coxph_p")
+  res <- bind_cols(minprop=res.cut$minprop,
+                   nhigh=res.cat.table["high"],
+                   nlow=res.cat.table["low"],
+                   avghigh=avghigh,
+                   avglow=avglow,
+                   cutpoint=res.cut$score$estimate,
+                   res.coef,
+                   coxph_lower95=coxph_lower95,
+                   coxph_upper95=coxph_upper95,
+                   logrank_test=logrank_test,
+                   logrank_pval=logrank_pval,
+                   m)
+  return(res)
+}
+
+
+survival_run_batch_MSS <- function(sample_tbl, score_matrix, minprop) {
+  res <- NULL
+  for (rowname in rownames(score_matrix)) {
+    tbl <- bind_cols(sample_tbl, score=score_matrix[rowname,])
+    tryCatch(
+      {
+        x <- survival_stratify_coxph_MSS(tbl, minprop=minprop)
+        x <- bind_cols(variable=rowname, x)
+        res <- bind_rows(res, x)
+      },
+      error = function(e) {
+        message('An Error Occurred')
+        print(rowname)
+        print(e)
+      }
+    )
+  }
+  res$logrank_padj <- p.adjust(res$logrank_pval, method="fdr")
+  res$coxph_padj <- p.adjust(res$coxph_p, method="fdr")
+  res <- res %>% mutate(
+    prognosis = if_else(logrank_padj < 0.05, if_else(coxph_coef < 0, "poor", "good"), "no")
+  )
+  return(res)
+}
+
+
+survival_groups_pval_MSS <- function(sample, name) {
+  formula <- as.formula(paste("Surv(os_years, MSS) ~", name))
+  fitd <- survival::survdiff(formula, data = sample, na.action = na.exclude)
+  p.val <- 1 - pchisq(fitd$chisq, length(fitd$n) - 1)
+  return(p.val)
+}
+
+
+survival_calc_hr_ci <- function(data, time, event, var) {
+  surv_obj <- with(data, Surv(data[[time]], data[[event]]))
+  fit <- coxph(surv_obj ~ data[[var]], data = data)
+  
+  hr <- exp(coef(fit))
+  ci <- exp(confint(fit))
+  
+  cat(
+    var, ": HR =", round(hr, 3),
+    " (95% CI ", round(ci[1], 3), "-", round(ci[2], 3), ")\n"
+  )}
+
+
+
+```
+
+
+## survival analysis plotting functions
+
+```{r surv plotting functions}
+
+save_ggsurvplot_pdf <- function(sur_results_dir,filename, x, width=7, height=7) {
+  stopifnot(!missing(x))
+  stopifnot(!missing(filename))
+  pdf(file.path(sur_results_dir,filename), width=width, height=height)
+  print(x, newpage=FALSE)
+  dev.off()
+}
+
+plot_survival_result <- function(rowname, sample_tbl, score_matrix, minprop=0.2) {
+  x <- bind_cols(sample_tbl, score=score_matrix[rowname,])
+  x$score=as.numeric(x$score)
+  res.cut <- surv_cutpoint(x, time="os_years", event="vital_status", 
+                           variables=c("score"), minprop=minprop)
+  res.cat <- surv_categorize(res.cut)
+  fit <- survfit(Surv(os_years, vital_status) ~ score, data=res.cat)
+  p1 <- ggsurvplot(fit, 
+                   data=res.cat,
+                   conf.int=TRUE, 
+                   pval=TRUE, 
+                   pval.method=TRUE,
+                   risk.table=TRUE,
+                   legend.title=rowname,
+                   palette="npg",
+                   title=paste0("Kaplan-Meier Curve: ", rowname))
+  x <- bind_cols(x, survcat=res.cat$score)
+  p2 <- ggplot(x) +
+    geom_point(aes(x=score, y=os_years, color=survcat)) +
+    theme_bw() +
+    scale_color_manual(values=pals::cols25()) +
+    labs(title=paste0("Score vs Survival: ", rowname),
+         x="Score",
+         y="OS (years)")
+  return(list(kmplot=p1, scatter=p2))
+}
+
+
+plot_survival_result_MSS <- function(rowname, sample_tbl, score_matrix, minprop=0.2) {
+  x <- bind_cols(sample_tbl, score=score_matrix[rowname,])
+  x$score=as.numeric(x$score)
+  res.cut <- surv_cutpoint(x, time="os_years", event="MSS", 
+                           variables=c("score"), minprop=minprop)
+  res.cat <- surv_categorize(res.cut)
+  fit <- survfit(Surv(os_years, MSS) ~ score, data=res.cat)
+  p1 <- ggsurvplot(fit, 
+                   data=res.cat,
+                   conf.int=TRUE, 
+                   pval=TRUE, 
+                   pval.method=TRUE,
+                   risk.table=TRUE,
+                   legend.title=rowname,
+                   palette="npg",
+                   title=paste0("Kaplan-Meier Curve: ", rowname))
+  x <- bind_cols(x, survcat=res.cat$score)
+  p2 <- ggplot(x) +
+    geom_point(aes(x=score, y=os_years, color=survcat)) +
+    theme_bw() +
+    scale_color_manual(values=pals::cols25()) +
+    labs(title=paste0("Score vs Survival: ", rowname),
+         x="Score",
+         y="MSS (years)")
+  return(list(kmplot=p1, scatter=p2))
+}
+
+
+
+get_surv_plot_data <- function(surv_tbl, sample_tbl, expr_matrix) {
+  x <- as_tibble(y, rownames="gene") %>%
+    filter(gene %in% surv_tbl$gene) %>%
+    pivot_longer(cols=!gene, names_to="aoi", values_to="expr")
+  x <- left_join(x, sample_tbl, by=join_by(aoi))
+  x <- left_join(x, surv_tbl, by=join_by(gene))
+  x <- x %>% mutate(survcat = if_else(expr <= cutpoint, "low", "high"))
+  return(x)
+}
+
+
+survival_plot_groups <- function(sample, name) {
+  
+  formula <- as.formula(paste("Surv(os_years, vital_status) ~", name))
+  
+  fitd <- survival::survdiff(formula, data = sample, na.action = na.exclude)
+  p.val <- 1 - pchisq(fitd$chisq, length(fitd$n) - 1)
+  
+  fit <- survival::survfit(formula, data = sample, na.action = na.exclude)
+  fit$call$formula <- formula 
+  fit$formula <- formula      
+  
+  ps <- survminer::pairwise_survdiff(formula, data = sample, p.adjust.method = "fdr")
+  
+  #mycol <- RColorBrewer::brewer.pal(n = 8, "Paired")[c(2,4,6,8,10)]
+  names(fit$strata) <- gsub("group=", "", names(fit$strata))
+  
+  p <- survminer::ggsurvplot(
+    fit = fit,
+    conf.int = FALSE,
+    risk.table = TRUE,
+    risk.table.col = "strata",
+    #palette = mycol,
+    data = sample,
+    legend.title = "",
+    xlab = "Time (years)",
+    ylab = "Overall survival",
+    risk.table.y.text = FALSE,
+    tables.height = 0.3
+  )
+  
+  p.lab <- paste0("log-rank test P = ", format.pval(p.val, digits = 5, eps = .Machine$double.eps))
+  p$plot <- p$plot + ggplot2::annotate(
+    "text",
+    x = 0, y = 0.55, 
+    hjust = 0,
+    fontface = 4,
+    label = p.lab
+  )
+  
+  addTab <- as.data.frame(as.matrix(
+    ifelse(round(ps$p.value, 3) < 0.001, "<0.001", round(ps$p.value, 3))
+  ))
+  addTab[is.na(addTab)] <- "-"
+  df <- tibble::tibble(x = 0, y = 0, tb = list(addTab))
+  p$plot <- p$plot + ggpp::geom_table(
+    data = df,
+    ggplot2::aes(x = x, y = y, label = tb),
+    table.rownames = TRUE
+  )
+  
+  return(p)
+}
+
+
+
+survival_plot_groups_MSS <- function(sample, name) {
+  
+  formula <- as.formula(paste("Surv(os_years, MSS) ~", name))
+  
+  fitd <- survival::survdiff(formula, data = sample, na.action = na.exclude)
+  p.val <- 1 - pchisq(fitd$chisq, length(fitd$n) - 1)
+  
+  fit <- survival::survfit(formula, data = sample, na.action = na.exclude)
+  fit$call$formula <- formula 
+  fit$formula <- formula      
+  
+  ps <- survminer::pairwise_survdiff(formula, data = sample, p.adjust.method = "fdr")
+  
+  #mycol <- RColorBrewer::brewer.pal(n = 8, "Paired")[c(2,4,6,8,10)]
+  names(fit$strata) <- gsub("group=", "", names(fit$strata))
+  
+  p <- survminer::ggsurvplot(
+    fit = fit,
+    conf.int = FALSE,
+    risk.table = TRUE,
+    risk.table.col = "strata",
+    #palette = mycol,
+    data = sample,
+    legend.title = "",
+    xlab = "Time (years)",
+    ylab = "MSS",
+    risk.table.y.text = FALSE,
+    tables.height = 0.3
+  )
+  
+  p.lab <- paste0("log-rank test P = ", format.pval(p.val, digits = 5, eps = .Machine$double.eps))
+  p$plot <- p$plot + ggplot2::annotate(
+    "text",
+    x = 0, y = 0.55, 
+    hjust = 0,
+    fontface = 4,
+    label = p.lab
+  )
+  
+  addTab <- as.data.frame(as.matrix(
+    ifelse(round(ps$p.value, 3) < 0.001, "<0.001", round(ps$p.value, 3))
+  ))
+  addTab[is.na(addTab)] <- "-"
+  df <- tibble::tibble(x = 0, y = 0, tb = list(addTab))
+  p$plot <- p$plot + ggpp::geom_table(
+    data = df,
+    ggplot2::aes(x = x, y = y, label = tb),
+    table.rownames = TRUE
+  )
+  
+  return(p)
+}
+
+
+```
+
+
+# Read and process WTA geomx data
+
+```{r wta geomx data, include=FALSE}
+
+# read data
+ds <- stgeomx::read_xlsx(geomx_mel_xlsx)
+
+# read and join sample annotation
+annot <- read_excel(geomx_mel_annot_xlsx) %>%
+  mutate(patient_sample = paste0(patient, "_", sample))
+ds$samples <- ds$samples %>% 
+  inner_join(annot, by="SegmentDisplayName")
+
+# process dataset
+ds <- stgeomx::preprocess(ds, geomx_negprobe_lod_quantile)
+ds <- stgeomx::merge_probes(ds)
+
+# set filtering thresholds
+ds <- stgeomx::set_thresholds(ds,
+                              min_counts = geomx_min_counts,
+                              min_auc = geomx_min_auc,
+                              aoi_min_frac_expr = geomx_aoi_min_frac_expr,
+                              gene_min_frac_expr = geomx_gene_min_frac_expr)
+
+# unfiltered data statistics
+s <- ds$samples
+table(s$slide)
+nrow(s)
+summary(s %>% count(patient) %>% pull(n))
+length(unique(s$patient_sample))
+x <- s %>%
+  group_by(patient_sample) %>%
+  slice_max(bg_auc, n=1) %>%
+  ungroup()
+table(x$sample_type)
+table(x$replicate)
+table(x$acral)
+length(unique(x$patient))
+
+```
+
+
+## QC AOI and gene
+
+```{r qc filter aoi}
+
+p <- stgeomx::plot_aoi_filter(ds, 
+                              min_counts=geomx_min_counts,
+                              min_auc=geomx_min_auc,
+                              min_frac_expr=geomx_aoi_min_frac_expr)
+p
+w <- 12
+h <- 4
+f <- file.path(plot_dir, "qc_aoi_filter")
+ggsave(paste0(f, ".png"), p, width=w, height=h)
+ggsave(paste0(f, ".pdf"), p, width=w, height=h)
+
+p <- stgeomx::plot_gene_filter(ds, geomx_gene_min_frac_expr)
+p
+w <- 8
+h <- 8
+f <- file.path(plot_dir, "qc_gene_filter")
+ggsave(paste0(f, ".png"), p, width=w, height=h)
+ggsave(paste0(f, ".pdf"), p, width=w, height=h)
+
+```
+
+## QC filter BG correction and normalization
+
+```{r qc background correction}
+
+# normalize without filtering to show plots
+x <- stgeomx::bgcorrect(ds, 
+                          method=bgcorrect_method, 
+                          bw.adjust=bgcorrect_bw_adjust, 
+                          bg.quant=bgcorrect_bg_quant)
+x <- stgeomx::normalize(x, norm_method)
+p <- stgeomx::plot_bgcorrect(x)
+p
+w <- 8
+h <- 8
+f <- file.path(plot_dir, "qc_bgcorrect")
+ggsave(paste0(f, ".png"), p, width=w, height=h)
+ggsave(paste0(f, ".pdf"), p, width=w, height=h)
+
+# normalize for real
+# background correction must use original unfiltered matrix
+fds <- stgeomx::bgcorrect(ds, 
+                          method=bgcorrect_method, 
+                          bw.adjust=bgcorrect_bw_adjust, 
+                          bg.quant=bgcorrect_bg_quant)
+fds$samples$num_counts_bgcorrect <- colSums(fds$x)
+# apply filters
+fds <- stgeomx::apply_filters(fds)
+
+# normalize
+fds <- stgeomx::normalize(fds, norm_method)
+
+nrow(ds$samples)
+nrow(fds$samples)
+table(ds$meta$keep)
+
+# filtered data statistics
+s <- fds$samples
+nrow(s)
+table(s$slide)
+length(unique(s$patient_sample))
+x <- s %>%
+  group_by(patient_sample) %>%
+  slice_max(bg_auc, n=1) %>%
+  ungroup()
+nrow(x)
+table(x$slide)
+table(x$sample_type)
+table(x$replicate)
+table(x$acral)
+length(unique(x$patient))
+
+x <- s %>% filter(sample_type == "it") %>% count(patient)
+x <- s %>% filter(sample_type == "ln") %>% count(patient)
+x <- s %>% filter(sample_type == "met") %>% count(patient)
+table(x$n)
+
+```
+
+## Full Cohort
+
+```{r sample cohort, include=FALSE}
+
+s <- fds$samples
+nrow(s)
+table(s$sample_type)
+n_distinct(s$patient)
+table(s$replicate)
+table(s$patient_sample, s$replicate)
+
+# add overall survival bins
+s <- s %>% mutate(
+  os_bin = case_when(os_years < 5 ~ 0,
+                     os_years < 10 ~ 1,
+                     TRUE ~ 2),
+  os_bin_name = case_when(os_years < 5 ~ "<5yrs",
+                          os_years < 10 ~ "<10yrs",
+                          TRUE ~ ">10yrs"),
+  noise_bin = ntile(bg_auc, 10),
+  met_type = case_when((lymph_node == 0) & (distant_mets == 0) ~ "itonly",
+                       TRUE ~ "othermets")
+)
+
+# consolidate replicates. when sample has replicates, 
+# choose replicate with highest snauc
+s <- s %>%
+  group_by(patient_sample) %>%
+  slice_max(bg_auc, n=1) %>%
+  ungroup()
+table(s$sample_type)
+table(s$replicate)
+length(unique(s$patient))
+
+# all qcpass samples
+qcds <- stgeomx::init(
+  samples = s,
+  meta = fds$meta,
+  counts = fds$counts[, s$aoi],
+  x = fds$x[, s$aoi]
+)
+qcds$log2_norm_cpm <- log2(qcds$x + 1)
+qcds$gene_universe <- qcds$meta$gene
+
+# add sample date and mutation
+sample_info = read_excel(file.path(geomx_dir,"mel_tma_annot_2026-02-17.xlsx"))
+
+qcds$samples <- qcds$samples %>%
+  dplyr::left_join(
+    sample_info %>%
+      dplyr::select(aoi, BRAF, `year sample`),
+    by = "aoi"
+  )
+
+sample_date <- readxl::read_xlsx(
+  file.path(geomx_dir, "GB_patients_with_na_sample_date.xlsx"),
+  sheet = "Sheet1"
+)
+
+qcds$samples <- qcds$samples %>%
+  left_join(
+    sample_date,
+    by = "patient",
+    suffix = c("", ".new")
+  ) %>%
+  mutate(
+    sample_date = if_else(
+      is.na(sample_date),
+      sample_date.new,
+      sample_date
+    )
+  ) %>%
+  dplyr::select(-sample_date.new)
+
+
+# write sample table
+f = file.path(results_dir, "qcds_samples.xlsx")
+writexl::write_xlsx(list(samples = qcds$samples),
+                    path = f)
+
+```
+
+## Survival cohort (1 sample per patient)
+
+```{r suvival cohort setup}
+
+# cohort with one sample per patient, select the earlier profiled tumor
+s <- qcds$samples %>%
+  group_by(patient) %>%
+  slice_min(sample_date, n=1) %>%
+  ungroup()
+table(s$sample_type)
+length(unique(s$patient))
+table(s$os_bin)
+table(s$lymph_node, s$distant_mets)
+
+
+# add categories
+s <- s %>% mutate(
+  patient = factor(patient),
+  acral = factor(acral),
+  met_type = factor(met_type),
+  os_under_5yrs = factor(if_else(os_years < 5, 1, 0))
+)
+
+
+
+#MSS
+patient_other=c("DT042","DT044","DT086","DT106","DT169","DT171","DT183")
+
+patient_other_add=intersect(s$patient,patient_other)
+
+s$MSS <- ifelse(
+  s$patient %in% patient_other_add,
+  0,
+  s$vital_status
+)
+
+
+survds <- stgeomx::init(
+  samples = s,
+  meta = qcds$meta,
+  counts = qcds$counts[, s$aoi],
+  x = qcds$x[, s$aoi]
+)
+survds$log2_norm_cpm <- log2(survds$x + 1)
+survds$gene_universe <- survds$meta$gene
+
+
+s=qcds$samples
+s <- s %>%
+  left_join(
+    sample_date,
+    by = "patient",
+    suffix = c("", ".new")
+  ) %>%
+  mutate(
+    sample_date = if_else(
+      is.na(sample_date),
+      sample_date.new,
+      sample_date
+    )
+  ) %>%
+  dplyr::select(-sample_date.new)
+
+qcds$samples=s
+
+```
+
+## ITM sample cohort 
+
+```{r setup itm cohort}
+
+# filter TMA spots (ROIs) of in-transit tumors
+# for patients with >1 in-transit tumors, select the earliest profiled tumor
+s<- qcds$samples %>%
+  dplyr::filter(sample_type == "it") %>%
+  group_by(patient) %>%
+  slice_min(sample_date, n=1, with_ties = FALSE) %>%
+  ungroup()
+
+s <- s %>%
+  left_join(
+    sample_date,
+    by = "patient",
+    suffix = c("", ".new")
+  ) %>%
+  mutate(
+    sample_date = if_else(
+      is.na(sample_date),
+      sample_date.new,
+      sample_date
+    )
+  ) %>%
+  dplyr::select(-sample_date.new)
+
+#MSS
+patient_other=c("DT042","DT044","DT086","DT106","DT169","DT171","DT183")
+patient_other_add=intersect(s$patient,patient_other)
+
+s$MSS <- ifelse(
+  s$patient %in% patient_other_add,
+  0,
+  s$vital_status
+)
+
+
+table(s$sample_type)
+length(unique(s$patient))
+table(s$os_bin)
+table(s$lymph_node, s$distant_mets)
+
+# add categories
+s <- s %>% mutate(
+  patient = factor(patient),
+  acral = factor(acral),
+  met_type = factor(met_type),
+  os_under_5yrs = factor(if_else(os_years < 5, 1, 0))
+)
+
+itds <- stgeomx::init(
+  samples = s,
+  meta = qcds$meta,
+  counts = qcds$counts[, s$aoi],
+  x = qcds$x[, s$aoi]
+)
+itds$log2_norm_cpm <- log2(itds$x + 1)
+itds$gene_universe <- itds$meta$gene
+
+# write sample table
+f = file.path(results_dir, "itds_samples.xlsx")
+writexl::write_xlsx(list(samples = itds$samples), path = f)
+
+
+```
+
+# Read external datasets
+
+## MSigDB and Human Protein Atlas signatures
+
+```{r read hpa data}
+
+read_hpa_data <- function(hpa_path_file) {
+  x <- read.table(hpa_path_file, header=TRUE, sep="\t")
+  colnames(x) <- c("ens_gene_id", "gene_symbol", "cancer_type",
+                   "ihc_high", "ihc_medium", "ihc_low", "ihc_not_detected",
+                   "prog_fav", "unprog_fav", "prog_unfav", "unprog_unfav")
+  x <- as_tibble(x) %>%
+    distinct(gene_symbol, cancer_type, .keep_all=TRUE) %>%
+    mutate(cancer_type = str_replace(cancer_type, " ", "_")) %>%
+    mutate(prognostic = case_when(!is.na(prog_fav) ~ "fav",
+                                  !is.na(prog_unfav) ~ "unfav",
+                                  TRUE ~ "no")) %>%
+    dplyr::select(ens_gene_id, gene_symbol, cancer_type, prognostic, prog_fav, 
+                  prog_unfav)
+  return(x)
+}
+
+get_hpa_gene_sets <- function(hpa) {
+  gs = list()
+  for (catype in unique(hpa$cancer_type)) {
+    unfav <- dplyr::filter(hpa, cancer_type == catype, prognostic == "unfav") %>% dplyr::select(gene_symbol) %>% pull()
+    fav <- dplyr::filter(hpa, cancer_type == catype, prognostic == "fav") %>% dplyr::select(gene_symbol) %>% pull()
+    unfav_name <- paste0("HPA_", toupper(catype), "_UNFAV_PROGNOSIS")
+    fav_name <- paste0("HPA_",  toupper(catype), "_FAV_PROGNOSIS")
+    x <- setNames(list(unfav, fav), c(unfav_name, fav_name))
+    gs <- append(gs, x)
+  }
+  gs
+}
+
+read_msigdb_json_file <- function(filename) {
+  x <- jsonlite::fromJSON(filename)
+  y <- tibble(gs_name = names(x), gs = x) %>% 
+    unnest_wider(gs) %>%
+    unnest_longer(geneSymbols) %>%
+    dplyr::select(gs_cat = collection,
+                  gs_name = gs_name,
+                  gene_symbol = geneSymbols)
+}
+
+
+# read hpa data
+hpa <- read_hpa_data(hpa_path_file)
+# determine intersection of genes
+hpa_genes <- intersect(qcds$gene_universe, hpa$gene_symbol)
+# filter hpa dataset
+hpa <- dplyr::filter(hpa, gene_symbol %in% hpa_genes)
+hpa_mel <- dplyr::filter(hpa, cancer_type == "melanoma")
+# get gene sets
+gs_hpa <- get_hpa_gene_sets(hpa)
+gs_hpa_mel <- gs_hpa[c("HPA_MELANOMA_UNFAV_PROGNOSIS", 
+                       "HPA_MELANOMA_FAV_PROGNOSIS")]
+
+# read msigdb data
+f <- file.path(data_dir, "msigdb", "msigdb.v2023.2.Hs.json")
+msigdb_gene_sets <- read_msigdb_json_file(f)
+# determine gene universe
+msigdb_genes <- intersect(qcds$gene_universe, msigdb_gene_sets$gene_symbol)
+# filter genes not in our dataset
+msigdb_gene_sets <- msigdb_gene_sets %>%
+  dplyr::filter(gene_symbol %in% qcds$gene_universe) %>%
+  distinct(gs_cat, gs_name, gene_symbol, .keep_all = TRUE)
+
+# gene set categories
+gs_hallmark <- dplyr::filter(msigdb_gene_sets, gs_cat == "H")
+gs_hallmark <- split(x = gs_hallmark$gene_symbol, f = gs_hallmark$gs_name)
+gs_gobp <- dplyr::filter(msigdb_gene_sets, gs_cat == "C5:GO:BP")
+gs_gobp <- split(x = gs_gobp$gene_symbol, f = gs_gobp$gs_name)
+gs_3ca <- dplyr::filter(msigdb_gene_sets, gs_cat == "C4:3CA")
+gs_3ca <- split(x = gs_3ca$gene_symbol, f = gs_3ca$gs_name)
+
+gs_bp <- dplyr::filter(msigdb_gene_sets, gs_cat == "C5:GO:BP")
+gs_bp <- split(x = gs_bp$gene_symbol, f = gs_bp$gs_name)
+
+```
+
+## TCGA cell melanoma gene sets
+
+```{r tcga cell mel gene sets}
+
+tcga_cell_mel_tbl <- readxl::read_xlsx(tcga_cell_mel_xlsx) %>%
+  mutate(found = gene %in% ds$meta$gene,
+         keep = gene %in% qcds$gene_universe)
+table(tcga_cell_mel_tbl$found, tcga_cell_mel_tbl$keep)
+
+immune_genes <- filter(tcga_cell_mel_tbl, keep, cluster == "immune") %>% 
+  distinct(gene) %>% pull()
+keratin_genes <- filter(tcga_cell_mel_tbl, keep, cluster == "keratin") %>% 
+  distinct(gene) %>% pull()
+mitf_low_dn <- filter(tcga_cell_mel_tbl, keep, cluster == "mitf_low", dir == "down") %>% 
+  distinct(gene) %>% pull()
+mitf_low_up <- filter(tcga_cell_mel_tbl, keep, cluster == "mitf_low", dir == "up") %>% 
+  distinct(gene) %>% pull()
+
+gs_tcga_mel <- list(
+  TCGA_MEL_IMMUNE = immune_genes,
+  TCGA_MEL_KERATIN = keratin_genes,
+  TCGA_MEL_MITF_LOW_DN = mitf_low_dn,
+  TCGA_MEL_MITF_LOW_UP = mitf_low_up
+)
+
+```
+
+## Tirosh MITF and AXL program gene sets
+
+```{r mitf axl program gene sets}
+
+mitf_gene_set <- readxl::read_xlsx(tirosh_mitf_gene_set_xlsx) %>% 
+  filter(gene %in% qcds$gene_universe) %>%
+  pull(gene)
+axl_gene_set <- readxl::read_xlsx(tirosh_axl_gene_set_xlsx) %>% 
+  filter(gene %in% qcds$gene_universe) %>%
+  pull(gene)
+
+gs_tirosh <- list(
+  TIROSH_MITF_PROGRAM = mitf_gene_set,
+  TIROSH_AXL_PROGRAM = axl_gene_set
+)
+
+```
+
+## Garg Cam_121 gene signature
+
+Garg et al. published a weighted gene signature score with code here: (https://github.com/Manikgarg/MelanomaTranscriptomics/blob/master/scripts/SurvivalAnalysis/Helper_For_SurvivalAnalysis_RandomSignatures_Multivariate.R)
+
+```{r garg cam121}
+
+compute_garg_weighted_signature_score <- function(y, row_weights) {
+  # code from garg et al. github
+  # reducedSignature = apply(expressionData*betaCoeffSubset$EventMet_Yes_vs_No, 2, sum)
+  # stand.fun = function(x){(x-mean(x,na.rm=TRUE))/sd(x,na.rm=TRUE)}
+  # reducedSignature = stand.fun(reducedSignature)
+  # multiply gene expression by weights
+  x <- apply(y * row_weights, 2, sum)
+  # standardization function (from garg et al)
+  stand.fun = function(x){(x-mean(x,na.rm=TRUE))/sd(x,na.rm=TRUE)}
+  x <- stand.fun(x)
+  return(x)
+}
+
+garg_cam121_tbl <- readxl::read_xlsx(garg_cam121_xlsx) %>% 
+  mutate(found = `Gene Symbol` %in% ds$meta$gene,
+         keep = `Gene Symbol` %in% qcds$gene_universe)
+table(garg_cam121_tbl$found, garg_cam121_tbl$keep)
+
+cam121_up_genes <- garg_cam121_tbl %>% 
+  filter(keep, log2FoldChange > 0) %>% 
+  pull(`Gene Symbol`)
+cam121_dn_genes <- garg_cam121_tbl %>% 
+  filter(keep, log2FoldChange < 0) %>% 
+  pull(`Gene Symbol`)
+
+gs_cam121 <- list(
+  CAM121_UP = cam121_up_genes,
+  CAM121_DN = cam121_dn_genes
+)
+
+```
+
+## Gerami et al signature
+
+Development of a Prognostic Genetic Signature to Predict the Metastatic Risk Associated with Cutaneous Melanoma
+Gerami et al. 
+Clinical Cancer Research 2015
+
+https://pubmed.ncbi.nlm.nih.gov/25564571/
+
+```{r gerami signature}
+
+gerami_sig_tbl <- readxl::read_xlsx(gerami_ccr_sig_xlsx) %>%
+  mutate(found = gene %in% ds$meta$gene,
+         keep = gene %in% qcds$gene_universe)
+table(gerami_sig_tbl$found, gerami_sig_tbl$keep)
+
+gerami_up_genes <- gerami_sig_tbl %>% 
+  filter(keep, dir == "Up") %>% pull(gene)
+gerami_dn_genes <- gerami_sig_tbl %>% 
+  filter(keep, dir == "Down") %>% pull(gene)
+
+gs_gerami <- list(
+  GERAMI_UP = gerami_up_genes,
+  GERAMI_DN = gerami_dn_genes
+)
+
+```
+
+## Bakr MPS_45 signature
+
+```{r bakr mps45 signature}
+
+bakr_mps45_tbl <- readxl::read_xlsx(bakr_mps45_xlsx) %>%
+  mutate(found = gene %in% ds$meta$gene,
+         keep = gene %in% qcds$gene_universe)
+table(bakr_mps45_tbl$found, bakr_mps45_tbl$keep)
+
+gs_mps45 <- list(
+  MPS45_UP = filter(bakr_mps45_tbl, keep) %>% pull(gene)
+)
+
+```
+
+## Suresh et al cancer discovery
+Identifying the Transcriptional Drivers of Metastasis Embedded within Localized Melanoma
+https://doi.org/10.1158/2159-8290.CD-22-0427
+
+```{r suresh cancer discovery met signature}
+
+suresh_met_sig_tbl <- readxl::read_xlsx(suresh_meta_sig_xlsx) %>%
+  mutate(found = gene %in% ds$meta$gene,
+         keep = gene %in% qcds$gene_universe)
+table(suresh_met_sig_tbl$found, suresh_met_sig_tbl$keep)
+
+gs_suresh_met <- list(
+  SURESH_MET_BRAIN = filter(suresh_met_sig_tbl, keep, signature == "brainmet") %>% 
+    distinct(gene) %>% pull(),
+  SURESH_MET = filter(suresh_met_sig_tbl, keep, signature == "general") %>% 
+    distinct(gene) %>% pull()
+)
+
+```
+
+## Balderson melanoma transcriptional states
+
+```{r balderson dataset, include=FALSE}
+
+my_col_types <- c("text", "numeric", "numeric", "numeric", "numeric")
+my_col_names <- c("gene", "pval", "padj", "rankdiff", "triage_score")
+
+x <- readxl::read_xlsx(balderson_de_analysis_xlsx, 
+                       sheet="Cluster 4 (M) DE genes",
+                       col_types=my_col_types)
+colnames(x) <- my_col_names
+x$cluster <- "melanocytic"
+balderson_de <- x
+
+x <- readxl::read_xlsx(balderson_de_analysis_xlsx, 
+                       sheet="Cluster 1 (T) DE genes",
+                       col_types=my_col_types)
+colnames(x) <- my_col_names
+x$cluster <- "transitory"
+balderson_de <- bind_rows(balderson_de, x)
+
+x <- readxl::read_xlsx(balderson_de_analysis_xlsx, 
+                       sheet="Cluster 3 (AP1) DE genes",
+                       col_types=my_col_types)
+colnames(x) <- my_col_names
+x$cluster <- "ap1"
+balderson_de <- bind_rows(balderson_de, x)
+
+x <- readxl::read_xlsx(balderson_de_analysis_xlsx, 
+                       sheet="Cluster 2 (AP2) DE genes",
+                       col_types=my_col_types)
+colnames(x) <- my_col_names
+x$cluster <- "ap2"
+balderson_de <- bind_rows(balderson_de, x)
+
+balderson_de <- balderson_de %>% mutate(
+  dir = if_else(triage_score < 0, "dn", "up"),
+  gs_name = toupper(paste0("BALDERSON_", cluster, "_", dir))
+)
+
+balderson_de <- balderson_de %>%
+  filter(gene %in% qcds$gene_universe)
+
+ntop <- 250
+padj_cutoff <- 0.01
+
+x <- balderson_de %>% 
+  group_by(cluster, dir) %>%
+  filter(padj < padj_cutoff) %>%
+  slice_max(abs(triage_score), n=ntop) %>%
+  ungroup()
+
+gs_balderson <- split(x = x$gene, f = x$gs_name)
+
+```
+
+## Tsoi melanoma states signatures
+
+```{r tsoi melanoma state signature dataset, include=FALSE}
+
+x <- readxl::read_xlsx(tsoi_mel_sc_sig_xlsx)
+x <- x %>% mutate(
+  gs_name = paste0("TSOI_", toupper(str_replace_all(Signature, c("-"="_", " "="_"))))
+)
+x <- x %>% filter(Gene %in% qcds$gene_universe)
+gs_tsoi <- split(x = x$Gene, f = x$gs_name)
+
+```
+
+
+
+## Pozniak TCF4 melanoma single cell signatures
+```{r pozniak tcf4 mel sc sig}
+
+x <- readxl::read_xlsx(pozniak_mel_sc_sig_xlsx)
+
+x_filt <- x %>%
+  filter(
+    #avg_logFC > 0.5,
+    p_val_adj < 0.05
+  )
+x_filt <- x_filt %>% filter(gene %in% qcds$gene_universe)
+gs_pozniak <- split(x = x_filt$gene, f = x_filt$cluster)
+names(gs_pozniak) <- toupper(paste0("POZNIAK_", names(gs_pozniak)))
+
+
+```
+
+
+## Hu aggregated melanoma signatures
+```{r hu agg melanoma sig}
+
+x <- readxl::read_xlsx(hu_mel_ag_xlsx)
+
+df=x
+gs_hu <- lapply(df, function(x) {
+  x <- as.character(x)
+  x[!is.na(x)]
+  x <- x[x %in% qcds$gene_universe]
+  unique(x)
+})
+
+names(gs_hu) <- toupper(
+  gsub("[^A-Za-z0-9_]", "_", paste0("Hu_", names(gs_hu)))
+)
+
+
+```
+
+# Gene signature analysis
+
+## Gene set setup
+
+```{r external gene set setup}
+
+gs_ext <- c(gs_hallmark, 
+            gs_3ca,
+            gs_hpa_mel, 
+            gs_tirosh, 
+            gs_cam121, 
+            gs_gerami, 
+            gs_mps45,
+            gs_suresh_met,
+            gs_tcga_mel,
+            gs_balderson,
+            gs_tsoi,
+            gs_pozniak,
+            gs_hu)
+
+gs_tbl <- enframe(gs_ext, name="gs_name", value="gene") %>%
+  unnest(gene) %>% 
+  filter(gene %in% qcds$gene_universe)
+gs_ext <- split(x = gs_tbl$gene, f = gs_tbl$gs_name)
+
+f <- file.path(results_dir, "qcds_gene_sets.xlsx")
+write_xlsx(gs_tbl, f)
+
+```
+
+## GSVA analysis
+
+```{r gsva analysis, include=FALSE}
+
+# use qc pass sample dataset
+s <- qcds$samples
+y <- qcds$log2_norm_cpm
+
+# run GSVA analysis
+x <- gsva(GSVA::gsvaParam(y, gs_ext))
+rownames(x) <- gsub("HALLMARK_", "H_", rownames(x))
+rownames(x) <- gsub("GAVISH_", "", rownames(x))
+rownames(x) <- gsub("METAPROGRAM_", "", rownames(x))
+
+# save results 
+qcds$gsva_ext <- x
+f <- file.path(results_dir, "qcds_gsva_external_results.csv")
+write.csv(qcds$gsva_ext, f)
+
+```
+
+## MCPcounter
+
+```{r qcds mcpcounter analysis}
+
+# mcpcounter
+x <- MCPcounter.estimate(qcds$log2_norm_cpm, featuresType="HUGO_symbols")
+rownames(x) <- paste0("MCP ", rownames(x))
+qcds$mcpcounter_res <- x
+
+
+```
+
+
+
+## xCell
+
+```{r qcds mcpcounter analysis}
+
+# run xcell
+y = qcds$log2_norm_cpm
+x <- xCellAnalysis(y, 
+                   genes=unique(qcds$meta$gene))
+
+x_sub <- x[c("ImmuneScore", "StromaScore"), , drop = FALSE]
+
+qcds$xcell_score = as.data.frame(t(x_sub))
+
+# save results 
+
+f <- file.path(results_dir, "qcds_xcell_results.csv")
+write.csv(qcds$xcell_score, f)
+          
+
+```
+
+
+
+# Full cohort
+
+
+## QC plots
+
+```{r full cohort qc plots}
+
+s <- qcds$samples
+y <- qcds$log2_norm_cpm
+
+# sample type vs auc (quality)
+p <- ggplot(s, aes(reorder(sample_type, bg_auc), bg_auc, fill=sample_type)) +
+  geom_boxplot(outlier.shape = NA, width=0.75) +
+  geom_point(aes(group=sample_type), alpha=0.7, position=position_jitterdodge(jitter.width=0.25)) +
+  scale_fill_manual(values = color_scales$sample_type) +
+  theme_bw() +
+  theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) + 
+  theme(legend.title = element_text(size=8), 
+        legend.text = element_text(size=7)) +
+  labs(x="Sample Type", y="snAUC")
+p
+f <- file.path(plot_dir, "qcds_sample_type_bg_auc.pdf")
+ggsave(f, plot=p, device="pdf", width = 3, height = 3)
+
+
+```
+
+## Unsupervised analysis
+
+### HVG
+
+```{r hvg itm cohort, echo=FALSE}
+
+s <- qcds$samples
+y <- qcds$log2_norm_cpm
+m <- qcds$meta
+
+# compare with hvg table from entire dataset
+tbl <- stgeomx::get_hvg_tbl(y, hvg_loess_span, hvg_min_var_quantile)
+tbl <- tbl %>% mutate(ishvg = rank <= nhvg)
+hvg_tbl <- dplyr::select(tbl, gene, u, v, vloess, vratio, hvg_rank = rank, ishvg)
+
+# join with gene metadata
+m <- left_join(m, hvg_tbl, by=join_by(gene))
+qcds$meta <- m
+
+# define hvg vector
+qcds$hvgenes <- tbl %>% arrange(desc(rank)) %>% filter(ishvg) %>% pull(gene)
+
+p <- stgeomx::plot_hvg_model(y, nhvg=nhvg, nlabel=100, loess.span=hvg_loess_span, 
+                        min_var_quantile = hvg_min_var_quantile)
+f <- file.path(plot_dir, paste0("qcds_hvg_maplot"))
+ggsave(paste0(f, ".pdf"), plot=p, width=10, height=6)
+ggsave(paste0(f, ".png"), plot=p, width=10, height=6)
+
+# heatmap
+s <- s %>% mutate(
+  noise_quantile = ntile(desc(bg_auc), 8)
+)
+annot_col <- column_to_rownames(s, "aoi") %>%
+  dplyr::select(sample_type, acral, os_quartile, noise_quantile) %>%
+  as.data.frame()
+x <- qcds$log2_norm_cpm[qcds$hvgenes,]
+f <- file.path(plot_dir, "qcds_heatmap_hvg_union.pdf")
+p <- pheatmap(x,
+              scale="row",
+              show_rownames=TRUE,
+              show_colnames=FALSE,
+              border_color=NA,
+              clustering_distance_rows = "euclidean",
+              clustering_distance_cols = "euclidean",
+              clustering_method = "ward.D2",
+              breaks = seq(-3, 3, 0.05),
+              color = colorRampPalette(c("purple3", "black", "yellow2"))(120),
+              annotation_col = annot_col,
+              annotation_colors = color_scales,
+              fontsize=4,
+              filename=f,
+              width=10,
+              height=20)
+
+```
+
+
+### PCA
+
+```{r qcds cohort pca}
+
+# subset most variable genes
+s <- qcds$samples
+y <- qcds$log2_norm_cpm[qcds$hvgenes,]
+
+# plot dimensions
+width <- 4
+height <- 3
+
+custom_theme_pca <- function() {
+  theme_bw() +
+    theme(aspect.ratio=1) +
+    theme(legend.title = element_text(size=7), 
+          legend.text = element_text(size=7),
+          axis.text = element_text(size=7),
+          axis.title = element_text(size=7))
+}
+
+custom_geom_point <- function() {
+  geom_point(alpha=0.7, size=2)
+}
+
+#
+# PCA 
+#
+prefix <- "qcds"
+pca_res <- prcomp(t(y), center=TRUE, scale=FALSE)
+pca_res.var <- round(100 * pca_res$sdev^2 / sum( pca_res$sdev^2 ), 2)
+pca_res.var_txt <- paste(colnames(pca_res$x), " (", paste(as.character(pca_res.var), "%", ")", sep=""), sep="")
+
+qcds$pca_res <- pca_res
+qcds$pca_res.var <- pca_res.var
+qcds$pca_res.var_txt <- pca_res.var_txt
+
+# percent variance of each PC
+p <- fviz_eig(pca_res, col.var="blue")
+f <- file.path(plot_dir, paste0(prefix, "_pca_fviz_eig.pdf"))
+ggsave(f, p)
+
+# contributions of variables to PC1 and PC2
+p <- fviz_contrib(pca_res, choice="var", axes = 1, top=50) +
+  theme(axis.text.x = element_text(angle=90))
+p <- fviz_contrib(pca_res, choice="var", axes = 2, top=50) +
+  theme(axis.text.x = element_text(angle=90))
+p <- fviz_contrib(pca_res, choice="var", axes = 3, top=50) +
+  theme(axis.text.x = element_text(angle=90))
+p <- fviz_contrib(pca_res, choice="var", axes = 4, top=50) +
+  theme(axis.text.x = element_text(angle=90))
+
+p <- fviz_contrib(pca_res, choice="var", axes = 1:4, top=50) +
+  theme(axis.text.x = element_text(angle=90))
+f <- file.path(plot_dir, paste0(prefix, "_pca_fviz_contrib.pdf"))
+ggsave(f, p)
+
+# graph of variables contributing to PCA
+p <- fviz_pca_var(
+  pca_res,
+  axes = c(1, 2),
+  col.var = "contrib", # Color by the quality of representation
+  gradient.cols = c("darkorchid4", "gold", "darkorange"),
+  repel=TRUE,
+  select.var = list(contrib=40),
+)
+f <- file.path(plot_dir, paste0(prefix, "_pca_fviz_pca_var_12.pdf"))
+ggsave(f, p, width=7, height=7)
+
+
+# graph of variables contributing to PCA
+p <- fviz_pca_var(
+  pca_res,
+  axes = c(1, 4),
+  col.var = "contrib", # Color by the quality of representation
+  gradient.cols = c("darkorchid4", "gold", "darkorange"),
+  repel=TRUE,
+  select.var = list(contrib=40),
+)
+f <- file.path(plot_dir, paste0(prefix, "_pca_fviz_pca_var_14.pdf"))
+ggsave(f, p, width=7, height=7)
+
+
+
+#
+# PCA plots
+#
+x <- bind_cols(s, as_tibble(pca_res$x))
+
+plots <- NULL
+
+# sample type
+p <- ggplot(x, aes(x=PC1, y=PC2, color=sample_type)) +
+  custom_geom_point() +
+  scale_color_manual(values = color_scales$sample_type) +
+  custom_theme_pca() +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_sample_type.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- p
+
+# os bin name
+p <- ggplot(x, aes(x=PC1, y=PC2, color=os_bin_name)) +
+  custom_geom_point() +
+  scale_color_manual(values = color_scales$os_bin_name) +
+  custom_theme_pca() +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_os_bin_name.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- plots + p
+
+# distant mets
+p <- ggplot(x, aes(x=PC1, y=PC2, color=factor(distant_mets))) +
+  custom_geom_point() +
+  scale_color_manual(values = pals::cols25()) +
+  custom_theme_pca() +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_distant_mets.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- plots + p
+
+# lymph node
+p <- ggplot(x, aes(x=PC1, y=PC2, color=factor(lymph_node))) +
+  custom_geom_point() +
+  scale_color_manual(values = pals::cols25()) +
+  custom_theme_pca() +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_lymph_node.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- plots + p
+
+# acral
+p <- ggplot(x, aes(x=PC1, y=PC2, color=factor(acral))) +
+  custom_geom_point() +
+  scale_color_manual(values = pals::cols25()) +
+  custom_theme_pca() +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_acral.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- plots + p
+
+# bg_auc
+p <- ggplot(x, aes(x=PC1, y=PC2, color=bg_auc)) +
+  custom_geom_point() +
+  scale_color_viridis_c() +
+  theme_bw() +
+  theme(aspect.ratio=1) +
+  theme(legend.title = element_text(size=8), 
+        legend.text = element_text(size=7)) +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+f <- file.path(plot_dir, paste0("qcds_pca_bg_auc.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+plots <- plots + p
+
+f <- file.path(plot_dir, "qcds_pca_sample_plots.pdf")
+ggsave(f, plot=plots, device="pdf", width=10, height=10)
+
+
+# diagnostic date
+x <- x %>%
+  dplyr::mutate(year_num = as.integer(`year sample`))
+
+p <- ggplot(x, aes(PC1, PC2, color = year_num)) +
+  custom_geom_point() +
+  scale_color_viridis_c(
+    name = "Year",
+    breaks = round(seq(min(x$year_num, na.rm=TRUE),
+                       max(x$year_num, na.rm=TRUE),
+                       length.out = 5), 0)
+  ) +
+  theme_bw() +
+  theme(aspect.ratio=1,
+        legend.title = element_text(size=8),
+        legend.text  = element_text(size=7)) +
+  labs(x=pca_res.var_txt[1], y=pca_res.var_txt[2])
+p
+f <- file.path(plot_dir, paste0("qcds_pca_sample_date.pdf"))
+ggsave(f, plot=p, device="pdf", width=width, height=height)
+
+
+# sample date
+## linear regression with PC1~4
+pcs <- paste0("PC", 1:4)
+
+stat_tbl <- lapply(pcs, function(pc) {
+  ct <- cor.test(x$year_num, x[[pc]], method = "pearson")
+  lm_fit <- lm(x[[pc]] ~ x$year_num)
+
+  data.frame(
+    PC = pc,
+    r = unname(ct$estimate),
+    R2 = summary(lm_fit)$r.squared,
+    p = ct$p.value
+  )
+}) %>%
+  bind_rows()
+
+stat_tbl
+
+#plot
+plot_pc_vs_date <- function(pc) {
+  ct <- cor.test(x$year_num, x[[pc]])
+  lm_fit <- lm(x[[pc]] ~ x$year_num)
+
+  ggplot(x, aes(x = year_num, y = .data[[pc]])) +
+    geom_point(size = 1.3, alpha = 0.7) +
+    geom_smooth(method = "lm", se = FALSE, color = "red") +
+    theme_bw() +
+    labs(x = "Sample date", y = pc) +
+    annotate(
+      "text",
+      x = min(x$year_num, na.rm = TRUE),
+      y = max(x[[pc]], na.rm = TRUE),
+      hjust = 0,
+      vjust = 1,
+      label = sprintf(
+        "r = %.2f\nR² = %.2f\np = %.2g",
+        ct$estimate,
+        summary(lm_fit)$r.squared,
+        ct$p.value
+      ),
+      size = 3
+    )
+}
+
+p_list <- lapply(pcs, plot_pc_vs_date)
+
+p_all <- wrap_plots(p_list, ncol = 2)
+
+ggsave(
+  filename = file.path(plot_dir,"PC1-4_vs_sample_date.png"),
+  plot     = p_all,
+  width    = 8,
+  height   = 8
+)
+
+
+## linear regression with bg noise
+ct <- cor.test(x$year_num, x$bg_auc)
+lm_fit <- lm(bg_auc ~ year_num, data = x)
+
+p <- ggplot(x, aes(x = year_num, y = bg_auc)) +
+  geom_point(size = 1.3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, color = "red") +
+  theme_bw() +
+  labs(x = "Sample year", y = "bg_auc") +
+  annotate(
+    "text",
+    x = min(x$year_num, na.rm = TRUE),
+    y = max(x$bg_auc, na.rm = TRUE),
+    hjust = 0,
+    vjust = 1,
+    label = sprintf(
+      "r = %.2f\nR² = %.2f\np = %.2g",
+      ct$estimate,
+      summary(lm_fit)$r.squared,
+      ct$p.value
+    ),
+    size = 3
+  )
+
+p
+ggsave(
+  filename = file.path(plot_dir,"bgauc_vs_sample_date.pdf"),
+  plot     = p,
+  width    = 8,
+  height   = 8
+)
+
+
+```
+
+
+### PCA gene signatures
+
+```{r qcds pca gene signatures}
+
+get_pca_gene_tbl <- function(pca_obj, num_pcs) {
+  # setup
+  pca_var_obj_names <- c("coord", "cos2", "contrib")
+  pc_names <- paste0("PC", 1:num_pcs)
+  # build pca results table showing coord, cos2, contrib for each gene/pc
+  tbl <- NULL
+  for (obj_name in pca_var_obj_names) {
+    x <- get_pca_var(pca_obj)[[obj_name]][,1:num_pcs]
+    colnames(x) <- pc_names
+    x <- as_tibble(x, rownames="gene") %>% 
+      pivot_longer(cols=!gene, names_to="pc", values_to=obj_name)
+    if (is.null(tbl)) {
+      tbl <- x
+    } else {
+      tbl <- left_join(tbl, x, by=join_by(gene, pc))
+    }
+  }
+  # add gene rankings and direction within each pc
+  tbl <- tbl %>% 
+    mutate(cos2rank=min_rank(-cos2),
+           sign=if_else(coord < 0, "neg", "pos"),
+           gs_name=paste0("ITM_", pc, "_", toupper(sign))) %>%
+    group_by(pc) %>%
+    mutate(pcrankabs=min_rank(-contrib),
+           pcrankup=min_rank(-coord),
+           pcrankdn=min_rank(coord)) %>%
+    ungroup() %>%
+    group_by(gene) %>% 
+    mutate(cos2best = (cos2rank == min(cos2rank))) %>%
+    ungroup()
+  return(tbl)
+}
+
+filter_pca_gene_tbl <- function(pca_gene_tbl, contrib_factor=1.0) {
+  # setup
+  ngenes <- n_distinct(pca_gene_tbl$gene)
+  contrib_limit <- 100.0 * (contrib_factor / ngenes)
+  # filter genes by pc contribution
+  tbl <- pca_gene_tbl %>% filter(contrib >= contrib_limit)
+}
+
+get_pca_gene_sets <- function(in_tbl, min_gs_size=1, unique_only=FALSE) {
+  tbl <- in_tbl
+  # assign each gene to a single pc
+  if (unique_only) {
+    tbl <- tbl %>% 
+      filter(cos2best) %>% 
+      mutate(gs_name = paste0(gs_name, "_UNIQUE"))
+  }
+  # filter gene sets less than minimize size
+  tbl <- tbl %>% group_by(gs_name) %>% 
+    filter(n() >= min_gs_size) %>%
+    ungroup()
+  gs_list <- split(x = tbl$gene, f = tbl$gs_name)
+  return(gs_list)
+}
+
+pca_gs_contrib_factor <- 1
+pca_gs_min_size <- 10
+npcs <- 4
+pca_res <- qcds$pca_res
+
+tbl <- get_pca_gene_tbl(pca_res, num_pcs = npcs)
+tbl <- filter_pca_gene_tbl(tbl, contrib_factor = pca_gs_contrib_factor)
+
+#
+# rename gene sets (hard coded names)
+#
+tbl <- tbl %>% mutate(
+  gs_orig_name = gs_name,
+  gs_name = case_match(
+    gs_name,
+    "ITM_PC1_NEG" ~ "ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED",
+    "ITM_PC1_POS" ~ "ITM_PC1_POS_TRANSITORY",
+    "ITM_PC2_POS" ~ "ITM_PC2_POS_IMMUNE",
+    "ITM_PC3_NEG" ~ "ITM_PC3_NEG_STROMA_NEURAL_CREST",
+    "ITM_PC4_POS" ~ "ITM_PC4_POS_MELANOCYTIC",
+    .default = gs_name
+  )
+)
+
+# get non-redundant gene sets
+x <- tbl %>% 
+  filter(cos2best) %>%
+  group_by(gs_name) %>%
+  filter(n() >= pca_gs_min_size) %>%
+  ungroup()
+
+# write to file
+writexl::write_xlsx(
+  list(pca_gs_redundant = tbl, pca_gs_unique = x),
+  file.path(results_dir, "qcds_pca_gene_tbl.xlsx")
+)
+
+qcds$pca_gene_tbl <- tbl
+qcds$gs_pca_all <- get_pca_gene_sets(tbl, min_gs_size=pca_gs_min_size, unique_only=FALSE)
+qcds$gs_pca_unique <- get_pca_gene_sets(tbl, min_gs_size=pca_gs_min_size, unique_only=TRUE)
+
+
+t(as_tibble(lapply(qcds$gs_pca_all, length)))
+t(as_tibble(lapply(qcds$gs_pca_unique, length)))
+
+# run GSVA analysis
+y <- qcds$log2_norm_cpm
+qcds$gsva_pca_all <- gsva(GSVA::gsvaParam(y, qcds$gs_pca_all))
+qcds$gsva_pca_unique <- gsva(GSVA::gsvaParam(y, qcds$gs_pca_unique))
+
+```
+
+### PCA correlation analysis
+
+```{r qcds pca correlations, include=FALSE}
+
+# correlation parameters
+cor_r_cutoff <- 0.5
+cor_nperms <- 1000
+cor_method <- "spearman"
+cor_padj_cutoff <- 1e-3
+
+# choose gene sets that produce correlations greater than the cutoff
+pca_tbl <- qcds$pca_res$x
+gsva_tbl <- t(qcds$gsva_ext)
+x <- cor_select_cutoff(bind_cols(pca_tbl, gsva_tbl), cor_r_cutoff, cor_method)
+cor_gs_names <- intersect(colnames(x), colnames(gsva_tbl))
+cor_pc_names <- intersect(colnames(x), colnames(pca_tbl))
+
+# run correlation analysis with permutations
+y <- bind_cols(pca_tbl[,cor_pc_names], gsva_tbl[,cor_gs_names])
+qcds$cor_res <- cor_compute(y, y, nperms=cor_nperms, cor.method=cor_method)
+# convert to edge list tibble
+qcds$cor_tbl <- cor_pivot_longer(qcds$cor_res, row.var="source", col.var="target")
+
+```
+
+
+### PCA/GSVA correlation violin plot
+
+```{r pca gsva cor violin plot}
+
+# hard code pcs used in figure
+cor_pc_names <- c("PC1","PC2","PC3","PC4")
+
+qcds$pca_cor_tbl <- qcds$cor_tbl %>%
+  filter(source %in% cor_pc_names, !(target %in% cor_pc_names)) %>%
+  mutate(
+    padj = p.adjust(pval, method="fdr"),
+    dir = case_when(cor >= 0 ~ "up",
+                    TRUE ~ "dn")
+  ) %>% group_by(source) %>%
+  mutate(
+    rankup = min_rank(-cor),
+    rankdn = min_rank(cor)
+  ) %>%
+  ungroup()
+
+# write PCA correlation data
+write_xlsx(
+  list(qcds_pca_cor_tbl = qcds$pca_cor_tbl),
+  file.path(results_dir, "qcds_pca_cor_tbl.xlsx")
+)
+
+# significantly correlated results
+sig_tbl <- qcds$pca_cor_tbl %>% 
+  filter(abs(cor) > cor_r_cutoff,
+         padj < cor_padj_cutoff)
+
+# number of significant results
+length(sig_tbl %>% distinct(target) %>% pull())
+# significant results by PC
+sig_tbl %>% group_by(source) %>% summarize(n = n())
+
+# label highest ranked gs
+label_gs <- sig_tbl %>%
+  filter((rankup<=5) | (rankdn<=5)) %>%
+  distinct(target) %>%
+  pull()
+
+#label_gs <- label_gs[grep("^(H_|3CA_)", label_gs)]
+
+qcds$pca_cor_tbl <- qcds$pca_cor_tbl %>%
+  mutate(cor_for_color = ifelse(abs(cor) < 0.5, NA, cor))
+
+p <- ggplot(qcds$pca_cor_tbl, aes(x = source, y = cor)) + 
+  geom_violin(scale = "width", trim = TRUE, fill = "gray90", alpha = 0.3) +
+  geom_jitter(data = filter(qcds$pca_cor_tbl, is.na(cor_for_color)),
+              color = "gray", alpha = 0.7, width = 0.1, size = 1) +
+  geom_jitter(data = filter(qcds$pca_cor_tbl, !is.na(cor_for_color)),
+              aes(color = cor_for_color),
+              alpha = 0.7, width = 0.1, size = 1) +
+  geom_text_repel(data = filter(sig_tbl, target %in% label_gs),
+                  aes(label = target),
+                  size = 2, max.overlaps = Inf) +
+  scale_color_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0, na.value = "gray") +
+  theme_minimal() + 
+  theme(
+    legend.title = element_text(size = 8), 
+    legend.text = element_text(size = 7),
+    axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust = 1),
+    axis.line = element_line(color = "black")
+  )
+p
+f <- file.path(plot_dir, paste0("qcds_violin_pca_gsva_cor_final.pdf"))
+ggsave(f, plot=p, device="pdf", width=6, height=6)
+
+f <- file.path(plot_dir, paste0("qcds_violin_pca_gsva_cor_final.png"))
+ggsave(f, plot=p, device="png", width=6, height=6)
+
+```
+
+
+### PCA/GSVA pairs plots
+
+```{r pca cor plots}
+
+s <- qcds$samples
+pcs <- c("PC1", "PC2", "PC3", "PC4")
+tbl <- as_tibble(qcds$pca_res$x[,pcs], rownames="aoi")
+
+x <- tbl %>% pivot_longer(cols=all_of(pcs), names_to="xpc", values_to="xvalue")
+y <- tbl %>% pivot_longer(cols=all_of(pcs), names_to="ypc", values_to="yvalue")
+tbl <- full_join(x, y, by=join_by(aoi), relationship="many-to-many")
+# tbl <- tbl %>% filter(xpc < ypc)
+tbl <- left_join(tbl, s, by=join_by(aoi))
+tbl <- left_join(tbl, as_tibble(gsva_tbl, rownames="aoi"), by=join_by(aoi))
+
+custom_theme_pca <- function() {
+  theme_minimal() +
+  theme(aspect.ratio=1) +
+    theme(legend.title = element_text(size=8), 
+          legend.text = element_text(size=7),
+          legend.position = "bottom")
+}
+
+# associate gs with best PC
+sig_tbl <- qcds$pca_cor_tbl %>%
+  filter(abs(cor) > cor_r_cutoff,
+         padj < cor_padj_cutoff)
+
+sig_tbl %>% group_by(source, dir) %>% summarize(n = n())
+n_distinct(sig_tbl$target)
+
+sig_tbl <- sig_tbl %>%
+  filter((rankup<=20) | (rankdn<=20))
+
+top_gs <- sig_tbl %>%
+  distinct(target) %>%
+  pull()
+
+top_gs <- c(top_gs, names(gs_tsoi), names(gs_balderson), names(gs_hu), names(gs_pozniak))
+
+for (gs_name in top_gs) {
+  p <- ggplot(filter(tbl, xpc < ypc), aes(x=xvalue, y=yvalue, color=!!sym(gs_name))) + 
+    geom_point(alpha=0.7) + 
+    scale_color_viridis_c() +
+    custom_theme_pca() +
+    facet_grid(ypc ~ xpc)
+  f <- file.path(pca_plot_dir, paste0("qcds_pca_pairs_", gs_name, ".pdf"))
+  ggsave(f, plot=p, device="pdf", width=5, height=5)
+}
+
+```
+
+
+
+### Linear regression of PCs and GSVA
+
+```{r linear regression}
+
+s <- qcds$samples
+pcs <- c("PC1", "PC2", "PC3", "PC4")
+tbl <- as_tibble(qcds$pca_res$x[,pcs], rownames="aoi")
+tbl <- bind_cols(tbl, t(qcds$gsva_ext))
+
+# PC1 - transitory
+p <- ggplot(tbl, aes(x = PC1, y = BALDERSON_TRANSITORY_UP)) +
+  geom_point(color = "#00B2EE",size=0.8) +
+  geom_smooth(
+    method = "lm", 
+    formula = y ~ x, 
+    se = TRUE,
+    color ="#6495ED",
+    fill = "#8EE5EE"
+  ) +
+  labs(
+    x = "PC1", 
+    y = "BALDERSON_TRANSITORY_UP",
+    title = "PC1 vs. BALDERSON_TRANSITORY_UP"
+  ) +
+  theme_bw() + 
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+
+
+f <- file.path(plot_dir, paste0("slr_PC1_BALDERSON_TRANSITORY_UP",".pdf"))
+ggsave(f, p, device="pdf", width=5, height=5)
+
+
+
+#PC4 - melanocytic
+p <- ggplot(tbl, aes(x = PC4, y = BALDERSON_MELANOCYTIC_UP)) +
+  geom_point(color ="#00B2EE" ,size=0.8) +
+  geom_smooth(
+    method = "lm", 
+    formula = y ~ x, 
+    se = TRUE,
+    color ="#6495ED",
+    fill = "#8EE5EE"
+  ) +
+  labs(
+    x = "PC4", 
+    y = "BALDERSON_MELANOCYTIC_UP",
+    title = "PC4 vs. BALDERSON_MELANOCYTIC_UP"
+  ) +
+  theme_bw() + 
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+
+f <- file.path(plot_dir, paste0("slr_PC4_BALDERSON_MELANOCYTIC_UP",".pdf"))
+ggsave(f, p, device="pdf", width=5, height=5)
+
+p <- ggplot(tbl, aes(x = PC4, y = TSOI_MELANOCYTIC)) +
+  geom_point(color ="#00B2EE" ,size=0.8) +
+  geom_smooth(
+    method = "lm", 
+    formula = y ~ x, 
+    se = TRUE,
+    color ="#6495ED",
+    fill = "#8EE5EE"
+  ) +
+  labs(
+    x = "PC4", 
+    y = "TSOI_MELANOCYTIC",
+    title = "PC4 vs. TSOI_MELANOCYTIC"
+  ) +
+  theme_bw() + 
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+
+f <- file.path(plot_dir, paste0("slr_PC4_TSOI_MELANOCYTIC",".pdf"))
+ggsave(f, p, device="pdf", width=5, height=5)
+p
+
+
+```
+
+
+
+
+
+### PCA/tumor purity
+
+```{r pca / tumor purity plots}
+
+## xcell
+s <- qcds$samples
+pcs <- c("PC1", "PC2", "PC3", "PC4")
+
+
+pc_tbl <- as_tibble(qcds$pca_res$x[, pcs, drop = FALSE], rownames = "aoi")
+
+xcell_tbl <- qcds$xcell_score %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column("aoi") %>%
+  as_tibble()
+
+
+x_long <- pc_tbl %>% pivot_longer(cols = all_of(pcs), names_to = "xpc", values_to = "xvalue")
+y_long <- pc_tbl %>% pivot_longer(cols = all_of(pcs), names_to = "ypc", values_to = "yvalue")
+
+tbl <- full_join(x_long, y_long, by = "aoi", relationship = "many-to-many") %>%
+  filter(xpc < ypc) %>%
+  left_join(s, by = "aoi") %>%
+  left_join(xcell_tbl, by = "aoi")
+
+custom_theme_pca <- function() {
+  theme_minimal() +
+    theme(aspect.ratio = 1) +
+    theme(
+      legend.title = element_text(size = 8),
+      legend.text  = element_text(size = 7),
+      legend.position = "bottom"
+    )
+}
+
+xcell_vars <- c("ImmuneScore", "StromaScore")
+
+for (v in xcell_vars) {
+  p <- ggplot(tbl, aes(x = xvalue, y = yvalue, color = .data[[v]])) +
+    geom_point(alpha = 0.7, size = 0.8) +
+    scale_color_viridis_c(option = "viridis", na.value = "grey80") +
+    custom_theme_pca() +
+    facet_grid(ypc ~ xpc) +
+    labs(color = v, x = NULL, y = NULL)
+
+  f <- file.path(pca_plot_dir, paste0("qcds_pca_pairs_xCell_", v, ".pdf"))
+  ggsave(f, plot = p, device = "pdf", width = 5, height = 5)
+}
+
+
+# slr with PCs
+
+pcs <- c("PC1", "PC2", "PC3", "PC4")
+
+tbl <- as_tibble(qcds$pca_res$x[, pcs, drop = FALSE], rownames = "aoi")
+
+xcell_tbl <- qcds$xcell_score %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column("aoi") %>%
+  as_tibble()
+
+tbl <- left_join(tbl, xcell_tbl, by = "aoi")
+
+plot_pc_vs_score <- function(df, pc, score) {
+  ggplot(df, aes(x = .data[[pc]], y = .data[[score]])) +
+    geom_point(color = "#00B2EE", size = 0.8) +
+    geom_smooth(
+      method = "lm",
+      formula = y ~ x,
+      se = TRUE,
+      color = "#6495ED",
+      fill  = "#8EE5EE"
+    ) +
+    labs(
+      x = pc,
+      y = score,
+      title = paste0(pc, " vs. ", score)
+    ) +
+    theme_bw() +
+    theme(
+      plot.title = element_text(face = "bold", hjust = 0.5),
+      plot.subtitle = element_text(hjust = 0.5)
+    )
+}
+
+scores <- c("ImmuneScore", "StromaScore")
+
+
+plot_pc_vs_score <- function(df, pc, score) {
+
+  fit <- lm(df[[score]] ~ df[[pc]])
+  sm  <- summary(fit)
+
+  r2 <- sm$r.squared
+  p  <- sm$coefficients[2, 4]
+
+  label_txt <- paste0(
+    "R² = ", sprintf("%.3f", r2),
+    ", p = ", format.pval(p, digits = 3, eps = 1e-3)
+  )
+
+  ggplot(df, aes(x = .data[[pc]], y = .data[[score]])) +
+    geom_point(color = "#00B2EE", size = 0.8) +
+    geom_smooth(
+      method = "lm",
+      formula = y ~ x,
+      se = TRUE,
+      color = "#6495ED",
+      fill  = "#8EE5EE"
+    ) +
+    annotate(
+      "text",
+      x = Inf, y = Inf,
+      label = label_txt,
+      hjust = 1.1, vjust = 1.3,
+      size = 3.5
+    ) +
+    labs(
+      x = pc,
+      y = score,
+      title = paste0(pc, " vs. ", score)
+    ) +
+    theme_bw() +
+    theme(
+      plot.title = element_text(face = "bold", hjust = 0.5)
+    )
+}
+
+
+for (pc in pcs) {
+  for (sc in scores) {
+
+    df_use <- tbl %>%
+      filter(is.finite(.data[[pc]]),
+             is.finite(.data[[sc]]))
+
+    p <- plot_pc_vs_score(df_use, pc, sc)
+
+    f <- file.path(plot_dir, paste0("slr_", pc, "_", sc, ".pdf"))
+    ggsave(f, p, device = "pdf", width = 5, height = 5)
+  }
+}
+
+
+#mcpcounter
+mcpcounter_tbl <- t(qcds$mcpcounter_res) %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column("aoi") %>%
+  as_tibble()
+
+stroma_cols <- c("MCP Endothelial cells", "MCP Fibroblasts")
+
+mcpcounter_tbl <- mcpcounter_tbl %>%
+  mutate(
+    MCP_Stroma = rowSums(across(all_of(stroma_cols)), na.rm = TRUE),
+    MCP_Immune = rowSums(
+      across(
+        where(is.numeric) & !all_of(stroma_cols)
+      ),
+      na.rm = TRUE
+    )
+  )
+
+tbl <- as_tibble(qcds$pca_res$x[, pcs, drop = FALSE], rownames = "aoi")
+
+tbl <- left_join(tbl, mcpcounter_tbl, by = "aoi")
+
+
+scores <- colnames(mcpcounter_tbl)
+scores <- scores[scores != "aoi"]
+
+
+plot_pc_vs_score <- function(df, pc, score) {
+
+  fit <- lm(df[[score]] ~ df[[pc]])
+  sm  <- summary(fit)
+
+  r2 <- sm$r.squared
+  p  <- sm$coefficients[2, 4]
+
+  label_txt <- paste0(
+    "R² = ", sprintf("%.3f", r2),
+    ", p = ", format.pval(p, digits = 3, eps = 1e-3)
+  )
+
+  ggplot(df, aes(x = .data[[pc]], y = .data[[score]])) +
+    geom_point(color = "#00B2EE", size = 0.8) +
+    geom_smooth(
+      method = "lm",
+      formula = y ~ x,
+      se = TRUE,
+      color = "#6495ED",
+      fill  = "#8EE5EE"
+    ) +
+    annotate(
+      "text",
+      x = Inf, y = Inf,
+      label = label_txt,
+      hjust = 1.1, vjust = 1.3,
+      size = 3.5
+    ) +
+    labs(
+      x = pc,
+      y = score,
+      title = paste0(pc, " vs. ", score)
+    ) +
+    theme_bw() +
+    theme(
+      plot.title = element_text(face = "bold", hjust = 0.5)
+    )
+}
+
+
+for (pc in pcs) {
+  for (sc in scores) {
+
+    df_use <- tbl %>%
+      filter(is.finite(.data[[pc]]),
+             is.finite(.data[[sc]]))
+
+    p <- plot_pc_vs_score(df_use, pc, sc)
+
+    f <- file.path(plot_dir, paste0("slr_", pc, "_", sc, ".pdf"))
+    ggsave(f, p, device = "pdf", width = 5, height = 5)
+  }
+}
+
+
+## cibersort
+
+ciber_df <- qcds$x %>%
+  as.data.frame() %>%
+  rownames_to_column("Gene")
+
+write.table(
+  ciber_df,
+  file = file.path(results_dir,"ITM_CIBERSORTx_bulk_mixture.txt"),
+  sep = "\t",
+  row.names = FALSE,
+  col.names = TRUE,
+  quote = FALSE,
+  fileEncoding = "UTF-8"
+)
+
+
+
+
+sig_file <- file.path(results_dir, "scRNA-Seq_reference_melanoma_Tirosh_Fig2b-d.txt")
+
+sc_ref <- read.table(
+  sig_file,
+  sep = "\t",
+  header = TRUE,
+  quote = "",
+  comment.char = "",
+  check.names = FALSE,
+  stringsAsFactors = FALSE
+)
+
+
+cibersortx_df = read.csv(
+  file.path(results_dir, "CIBERSORTx_Job10_Results.csv"),
+  row.names = 1
+)
+cibersortx_df <- cibersortx_df[, -((ncol(cibersortx_df) - 2):ncol(cibersortx_df))]
+
+cibersortx_df$Stroma <- cibersortx_df$Endothelial.cells +
+                        cibersortx_df$CAF
+
+cibersortx_df$Immune <- cibersortx_df$T.cells.CD8 +
+                        cibersortx_df$T.cells.CD4 +
+                        cibersortx_df$NK.cells +
+                        cibersortx_df$Macrophages +
+                        cibersortx_df$B.cells
+
+qcds$cibersortx_score = cibersortx_df
+
+cibersortx_tbl = cibersortx_df
+cibersortx_tbl$aoi = rownames(cibersortx_df)
+
+tbl <- as_tibble(qcds$pca_res$x[, pcs, drop = FALSE], rownames = "aoi")
+
+tbl <- left_join(tbl, cibersortx_tbl, by = "aoi")
+
+
+scores <- colnames(cibersortx_tbl)
+scores <- scores[scores != "aoi"]
+
+
+plot_pc_vs_score <- function(df, pc, score) {
+
+  fit <- lm(df[[score]] ~ df[[pc]])
+  sm  <- summary(fit)
+
+  r2 <- sm$r.squared
+  p  <- sm$coefficients[2, 4]
+
+  label_txt <- paste0(
+    "R² = ", sprintf("%.3f", r2),
+    ", p = ", format.pval(p, digits = 3, eps = 1e-3)
+  )
+
+  ggplot(df, aes(x = .data[[pc]], y = .data[[score]])) +
+    geom_point(color = "#00B2EE", size = 0.8) +
+    geom_smooth(
+      method = "lm",
+      formula = y ~ x,
+      se = TRUE,
+      color = "#6495ED",
+      fill  = "#8EE5EE"
+    ) +
+    annotate(
+      "text",
+      x = Inf, y = Inf,
+      label = label_txt,
+      hjust = 1.1, vjust = 1.3,
+      size = 3.5
+    ) +
+    labs(
+      x = pc,
+      y = score,
+      title = paste0(pc, " vs. ", score)
+    ) +
+    theme_bw() +
+    theme(
+      plot.title = element_text(face = "bold", hjust = 0.5)
+    )
+}
+
+
+for (pc in pcs) {
+  for (sc in scores) {
+
+    df_use <- tbl %>%
+      filter(is.finite(.data[[pc]]),
+             is.finite(.data[[sc]]))
+
+    p <- plot_pc_vs_score(df_use, pc, sc)
+
+    f <- file.path(plot_dir, paste0("slr_", pc, "_", sc, "_cibersortx.pdf"))
+    ggsave(f, p, device = "pdf", width = 5, height = 5)
+  }
+}
+
+
+
+
+```
+
+
+
+### Enricher analysis of PCA signatures
+
+```{r qcds pca gene signatures gsea}
+
+#enrichment analysis
+run_batch_enricher <- function(gs_tbl, gs_compare, gene_universe) {
+  yy <- NULL
+  gs_names <- gs_tbl %>% distinct(gs_name) %>% pull()
+  for (i in gs_names) {
+    x <- dplyr::filter(gs_tbl, gs_name == i) %>% pull(gene)
+    res <- clusterProfiler::enricher(gene = x,
+                                     pvalueCutoff = 0.05,
+                                     pAdjustMethod = "BH",
+                                     universe = gene_universe,
+                                     qvalueCutoff = 0.1,
+                                     TERM2GENE = gs_compare)
+    if (is.null(res)) { next }
+    y <- res@result
+    y$cluster_size <- length(res@gene)
+    y$cluster <- i
+    yy <- rbind(yy, y)
+  }
+  yy <- as_tibble(yy)
+  yy <- yy %>% rowwise() %>% mutate(
+    odds_ratio = eval(str2expression(GeneRatio)) / eval(str2expression(BgRatio))
+  )
+  return(yy)
+}
+
+x <- c(qcds$gs_pca_all, qcds$gs_pca_unique)
+itm_gs_tbl <- enframe(x, name="gs_name", value="gene") %>%
+  unnest(gene)
+res <- run_batch_enricher(itm_gs_tbl, gs_tbl, gene_universe = qcds$gene_universe)
+
+res <- res %>% filter(pvalue < 0.05, cluster_size >= 10)
+write_xlsx(
+  list(enrichr = res),
+  file.path(results_dir, "PCA_signatures_enrichr.xlsx"))
+
+```
+
+
+### PCA GSEA
+
+```{r qcds pca gsea analysis}
+
+s <- qcds$samples
+npcs <- 4
+pca_gene_tbl <- get_pca_gene_tbl(pca_res, num_pcs = npcs)
+pcs <- pca_gene_tbl %>% distinct(pc) %>% pull()
+
+gsea <- NULL
+for (mypc in pcs) {
+  # extract ranks from pca tibble  
+  ranks <- pca_gene_tbl %>% 
+    filter(pc == mypc) %>%
+    dplyr::select(gene, coord) %>% 
+    arrange(coord) %>%
+    deframe()
+  x <- gs_tbl %>% filter(gene %in% pca_gene_tbl$gene)
+  x <- split(x = x$gene, f = x$gs_name)
+  res <- fgsea(pathways=x, stats=ranks, minSize=10, eps=0, nPermSimple=10000)
+  res <- mutate(res, contrast = mypc)
+  gsea <- bind_rows(gsea, res)
+}
+qcds$gsea_pca <- gsea
+
+# write gsea results
+# convert the list column to a comma-separated character column
+tbl <- gsea %>%
+  mutate(leadingEdge = map_chr(leadingEdge, ~ paste(.x, collapse = ",")))
+f <- file.path(results_dir, "qcds_gsea_pca_results.xlsx")
+write_xlsx(tbl, f)
+
+```
+
+
+### Gene set correlation matrix
+
+```{r qcds gs cor analysis}
+
+# correlation parameters
+cor_r_cutoff <- 0.5
+cor_nperms <- 1000
+cor_method <- "spearman"
+cor_padj_cutoff <- 1e-3
+
+# aggregate GSVA results
+gsva_tbl <- rbind(
+  qcds$gsva_ext,
+  qcds$gsva_itm_pca_all,
+  qcds$gsva_itm_pca_unique
+)
+
+# choose gene sets that produce correlations greater than the cutoff
+gsva_tbl <- t(gsva_tbl)
+x <- cor_select_cutoff(gsva_tbl, cor_r_cutoff, cor_method)
+cor_gs_names <- intersect(colnames(x), colnames(gsva_tbl))
+y <- gsva_tbl[, cor_gs_names]
+res <- cor_compute(y, y, nperms=cor_nperms, cor.method=cor_method)
+tbl <- cor_to_edges(res, row.var="source", col.var="target")
+
+```
+
+
+### GSVA correlation heatmap
+
+```{r qcds gs cor heatmap}
+
+# filter significant correlations
+sig_tbl <- filter(tbl, padj < cor_padj_cutoff, cor >= cor_r_cutoff)
+sig_source <- sig_tbl %>% distinct(source) %>% pull()
+sig_target <- sig_tbl %>% distinct(target) %>% pull()
+sig_gs <- unique(c(sig_source, sig_target))
+
+# subset significant correlation results
+r <- res$r[sig_gs, sig_gs]
+gsva_correlation_matrix=r
+
+# convert correlation to distance and set cutoff for clustering
+# dist_cutoff <- 1.1
+# d <- (1 - r)
+# hc <- hclust(as.dist(d), method="complete")
+
+dist_cutoff <- 2.5
+d <- (1 - r)
+
+# hierarchical clustering
+hc <- hclust(as.dist(d), method="ward.D2")
+
+
+unique(cutree(hc, h=dist_cutoff))
+memb <- cutree(hc, h=dist_cutoff)
+nclusters <- length(unique(memb))
+nclusters
+
+gs_cor_hclust <- bind_cols(
+  mp_name = paste0("ITM_MP_C", memb),
+  gs_name = names(memb)
+)
+
+# annotation for columns and rows
+annot_col <- bind_cols(
+  gs=names(memb), 
+  cluster=factor(memb), 
+) %>% column_to_rownames("gs") %>%
+  as.data.frame()
+annot_row <- annot_col
+
+annot_colors <- list(
+  cluster = setNames(pals::cols25(nclusters), as.character(1:nclusters))
+)
+
+xmin <- -1
+xmax <- 1
+w <- 30
+h <- 30
+f <- file.path(plot_dir, "qcds_heatmap_cor_review.pdf")
+p <- pheatmap(r,
+              scale = "none",
+              color = viridis::turbo(50),
+#              color = colorRampPalette(c("navy", "white", "firebrick3"))(50),
+              breaks = seq(xmin, xmax, length.out=51),
+              annotation_col = annot_col,
+              annotation_row = annot_row,
+              annotation_colors = annot_colors,
+              border_color = NA,
+              cluster_rows = hc,
+              cluster_cols = hc,
+              cutree_cols = nclusters,
+              cutree_rows = nclusters,
+              cellwidth = 6,
+              cellheight = 6,
+              fontsize_row = 6,
+              fontsize_col = 6,
+              #show_colnames = FALSE,
+              filename = f, 
+              width = w,
+              height = h)
+
+```
+
+### Define Meta programs
+
+```{r qcds gs meta programs}
+
+# combined gene sets
+gs <- c(gs_ext,
+        qcds$gs_pca_all,
+        qcds$gs_pca_unique)
+
+# make gene set tibble
+x <- enframe(gs, name="gs_name", value="gene") %>%
+  unnest(gene)
+
+# join to metaprograms
+x <- inner_join(x, gs_cor_hclust, by=join_by(gs_name))
+x <- x %>% distinct(mp_name, gene, .keep_all = TRUE)
+
+# union of genes in each metaprogram
+gs_metaprog_all <- split(x = x$gene, f = x$mp_name)
+
+# distinct genes in each metaprogram
+x <- x %>% group_by(gene) %>%
+  filter(n() == 1) %>%
+  ungroup() %>%
+  mutate(mp_name = paste0(mp_name, "_UNIQUE"))
+gs_metaprog_unique <- split(x = x$gene, f = x$mp_name)
+
+t(as_tibble(lapply(gs_metaprog_all, length)))
+t(as_tibble(lapply(gs_metaprog_unique, length)))
+
+qcds$gs_metaprog_all <- gs_metaprog_all
+qcds$gs_metaprog_unique <- gs_metaprog_unique
+
+# run GSVA analysis
+y <- qcds$log2_norm_cpm
+qcds$gsva_metaprog_all <- gsva(GSVA::gsvaParam(y, gs_metaprog_all))
+qcds$gsva_metaprog_unique <- gsva(GSVA::gsvaParam(y, gs_metaprog_unique))
+
+```
+
+
+
+## Supervised analysis
+
+### DE analysis
+
+```{r full cohort de analysis}
+
+# init de results
+de <- NULL
+
+# acral
+s <- survds$samples
+y <- survds$log2_norm_cpm
+design <- model.matrix(~0 + acral, s)
+contrasts <- makeContrasts(acral = acral1 - acral0,
+                           levels=design)
+res <- run_limma_trend(y, design, contrasts, 
+                       padj_cutoff=de_padj_cutoff, 
+                       log2fc_cutoff=de_log2fc_cutoff)
+table(res$contrast, res$de)
+de <- bind_rows(de, res)
+
+# overall survival
+s <- survds$samples
+y <- survds$log2_norm_cpm
+design <- model.matrix(~0 + os_under_5yrs, s)
+contrasts <- makeContrasts(os_under_5yrs = os_under_5yrs1 - os_under_5yrs0,
+                           levels=design)
+res <- run_limma_trend(y, design, contrasts, 
+                       padj_cutoff=de_padj_cutoff, 
+                       log2fc_cutoff=de_log2fc_cutoff)
+table(res$contrast, res$de)
+de <- bind_rows(de, res)
+
+
+# in-transit only disease
+# s <- itds$samples
+# y <- itds$log2_norm_cpm
+# design <- model.matrix(~0 + met_type, s)
+# colnames(design) <- levels(s$met_type)
+# contrasts <- makeContrasts(local_vs_met = othermets - itonly,
+#                            levels=design)
+# res <- run_limma_trend(y, design, contrasts, 
+#                        padj_cutoff=de_padj_cutoff, 
+#                        log2fc_cutoff=de_log2fc_cutoff)
+# table(res$contrast, res$de)
+# de <- bind_rows(de, res)
+
+# write results
+table(de$contrast, de$de)
+write_xlsx(de, file.path(results_dir, "qcds_de_results.xlsx"))
+write_xlsx(de[de$contrast == "os_under_5yrs",], file.path(results_dir, "qcds_os_de_results.xlsx"))
+write_xlsx(de[de$contrast == "acral",], file.path(results_dir, "qcds_acral_de_results.xlsx"))
+
+# merged de analyses
+de_merged <- de %>% dplyr::select(gene, contrast, log2fc, pval, de) %>%
+  pivot_wider(names_from = contrast, values_from = c(log2fc, pval, de))
+
+```
+
+
+### DE Volcano plots
+
+```{r de volcano plots}
+
+plot_de_volcano <- function(res, nlabel=25) {
+  # label the top n up/down genes
+  label_data <- bind_rows(slice_max(res, log2fc, n=nlabel),
+                          slice_min(res, log2fc, n=nlabel))
+  label_data <- distinct(label_data)
+
+  p <- ggplot(res, aes(x=log2fc, y=-log10(pval), color=-log10(pval), size=de)) +
+    geom_point(alpha=0.7) +
+    geom_text_repel(data=label_data, color="black", size=3, aes(label=gene), max.overlaps=Inf) +
+    scale_color_viridis_c() +
+    # scale_color_manual(values=c("no"="grey", "dn"="blue", "up"="red")) +
+    scale_size_manual(values=c("no"=1, "dn"=2, "up"=2)) +
+    theme_minimal() +
+    theme(legend.position="bottom") +
+    theme(axis.line = element_line(color = "black")) +
+    labs(x="log2fc", y="-log10(pval)")
+  return(p)
+}
+
+# volcano plots
+for (mycontrast in unique(de$contrast)) {
+  x <- filter(de, contrast == mycontrast)
+  # join survival results
+  p <- plot_de_volcano(x) + 
+    labs(title="Volcano Plot", subtitle=mycontrast)
+  f <- paste0("de_volcano_", mycontrast, ".pdf")
+  ggsave(file.path(plot_dir, f), p, width=8, height=8)
+  f <- paste0("de_volcano_", mycontrast, ".png")
+  ggsave(file.path(plot_dir, f), p, width=8, height=8)
+}
+
+```
+
+### DE GSEA
+
+```{r de gsea, include=FALSE}
+
+get_de_ranks <- function(de, a, logbase=1e2) {
+  ranks <- de %>% 
+    dplyr::filter(contrast == a) %>%
+    dplyr::select(gene, log2fc, pval) %>%
+    mutate(rank = log2fc)
+    # mutate(rank = -log2fc * log(pval, 1e2))
+  ranks = sort(setNames(ranks$rank, ranks$gene), decreasing = TRUE)
+  return(ranks)
+}
+
+plot_gsea_enrichment <- function(x, ranks, a, gs) {
+  txt_stat <- paste0("ES=", round(x$ES,2), " NES=", round(x$NES, 2), " padj=", format(x$padj, scientific=TRUE, digits=3))
+  txt_title <- paste0("ranks: ", a, " gs: ", x$pathway)
+  p <- plotEnrichment(gs[[x$pathway]], ranks) +
+    annotate(geom="text", x=150, y=0.1, label=txt_stat, hjust=0) +
+    labs(title = txt_title, 
+         xlab = "Rank",
+         ylab = "Enrichment Score") +
+    theme(plot.title = element_text(size=8))
+  return(p)
+}
+
+run_batch_fgsea <- function(my_analyses, my_de, my_gs, my_prefix, 
+                            my_plot_dir, 
+                            my_padj_cutoff=0.01,
+                            do_plots=FALSE) {
+  gsea <- NULL
+  for (a in my_analyses) {
+    ranks <- get_de_ranks(my_de, a)
+    res <- fgsea(pathways=my_gs, stats=ranks, minSize=10, eps=0, nPermSimple=10000)
+    res <- mutate(res, contrast = a)
+    gsea <- bind_rows(gsea, res)
+    print(a)
+    if (do_plots) {
+      for (i in 1:nrow(res)) {
+        x <- res[i,]
+        if (is.na(x$padj) | (x$padj >= my_padj_cutoff)) { next }
+        print(x$pathway)
+        p <- plot_gsea_enrichment(x, ranks, a, my_gs)
+        f <- file.path(my_plot_dir, paste0(my_prefix, "_", a, "_gs_", x$pathway, ".pdf"))
+        ggsave(f, plot=p, device="pdf", width=5, height=3)
+      }
+    }
+  }
+  return(gsea)
+}
+
+fgsea_run_batch <- function(xde, xgs, 
+                            fgsea_eps=0,
+                            fgsea_nperms=10000, 
+                            fgsea_nproc=0) {
+  gsea <- NULL
+  for (xcontrast in unique(xde$contrast)) {
+    ranks <- get_de_ranks(xde, xcontrast)
+    res <- fgsea(pathways = xgs, 
+                 stats = ranks, 
+                 eps = fgsea_eps, 
+                 nPermSimple=fgsea_nperms, 
+                 nproc=fgsea_nproc)
+    res <- res %>% mutate(contrast = xcontrast)
+    gsea <- bind_rows(gsea, res)      
+  }
+  return(gsea)
+}
+
+# de analysis results
+gsea <- fgsea_run_batch(de, gs_ext) 
+#gsea_all <- fgsea_run_batch(de, gs)
+
+
+# contrasts <- unique(de$contrast)
+# gsea <- run_batch_fgsea(contrasts, de, gs_ext, prefix, gsea_plot_dir, 
+#                         my_padj_cutoff=0.05, do_plots=TRUE)
+qcds$gsea_de <- gsea
+
+# write gsea results
+# convert the list column to a comma-separated character column
+tbl <- gsea %>%
+  mutate(leadingEdge = map_chr(leadingEdge, ~ paste(.x, collapse = ",")))
+
+f <- file.path(results_dir, "qcds_gsea_de_results.xlsx")
+write_xlsx(tbl, f)
+
+f <- file.path(results_dir, "qcds_gsea_os_de_results.xlsx")
+write_xlsx(tbl[tbl$contrast=="os_under_5yrs",], f)
+
+f <- file.path(results_dir, "qcds_gsea_acral_de_results.xlsx")
+write_xlsx(tbl[tbl$contrast=="acral"], f)
+
+```
+
+
+## GSEA plots
+
+```{r gsea plots}
+
+plot_gsea_volcano <- function(x, padj_cutoff = 0.01, max.overlaps = Inf) {
+  p <- ggplot(x, aes(x=NES, y=-log10(padj), color=analysis)) + 
+    geom_point(data=subset(x, padj > padj_cutoff), size=1, alpha=0.4) + 
+    geom_point(data=subset(x, padj <= padj_cutoff), size=2, alpha=0.8) +
+    geom_text_repel(data=subset(x, padj <= padj_cutoff), color="black", size=3, aes(label=pathway), max.overlaps=max.overlaps) +
+    ylab("-log10(adjusted p-value)") +
+    xlab("NES") +
+    theme_minimal() +
+    theme(legend.position="bottom") + 
+    theme(axis.line = element_line(color = "black")) +
+    coord_flip() 
+  return(p)
+}
+
+plot_gsea_barplot <- function(x, padj_cutoff = 0.01) {
+  x <- mutate(x, sig = ifelse(padj < padj_cutoff, ifelse(NES < 0, "dn", "up"), "no"),
+              neglog10padj = ifelse(padj < padj_cutoff, -log10(padj), NA))
+  p <- ggplot(x, aes(x=reorder(pathway, NES), y=NES, fill=neglog10padj)) +
+    geom_col() +
+    scale_fill_viridis_c() +
+    #scale_fill_gradient(low = "blue", high = "cyan", na.value="#aaaaaa") +
+    coord_flip() +
+    labs(x="Analysis", y="Normalized Enrichment Score") +
+    theme_minimal()
+  return(p)
+}
+
+plot_gsea_pathway <- function(x, padj_cutoff = 0.01) {
+  x <- mutate(x, sig = ifelse(padj < padj_cutoff, ifelse(NES < 0, "dn", "up"), "no"),
+              neglog10padj = ifelse(padj < padj_cutoff, -log10(padj), NA))
+  mytitle <- x %>% select(pathway) %>% slice_head(n=1)
+  p <- ggplot(x, aes(x=reorder(analysis, NES), y=NES, fill=neglog10padj)) +
+    geom_col() +
+    theme_minimal() +
+    theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) +
+    theme(axis.line = element_line(color = "black")) +   
+    labs(title=mytitle, x="Analysis", y="Normalized Enrichment Score")
+  return(p)
+}
+
+
+# gather gsea results
+gsea <- bind_rows(qcds$gsea_de, qcds$gsea_pca)
+table(gsea$contrast)
+
+# plot 'ntop' results
+ntop <- 25
+x <- gsea
+x$pathway <- gsub("HALLMARK_", "H_", x$pathway)
+x$pathway <- gsub("GAVISH_", "", x$pathway)
+x$pathway <- gsub("METAPROGRAM_", "", x$pathway)
+w <- 5
+h <- 6
+
+for (a in unique(x$contrast)) {
+  res_up <- dplyr::filter(x, contrast == a) %>%
+    slice_max(NES, n=ntop)
+  res_dn <- dplyr::filter(x, contrast == a) %>%
+    slice_min(NES, n=ntop)
+  res <- bind_rows(res_up, res_dn) %>% 
+    group_by(pathway) %>% 
+    slice_max(abs(NES), n=1, with_ties = FALSE) %>%
+    ungroup()
+  n <- nrow(dplyr::filter(res, padj < gsea_padj_cutoff))
+  print(n)
+  if (n == 0) { next }
+  p <- plot_gsea_barplot(res, padj_cutoff = gsea_padj_cutoff) + 
+    theme(axis.text.y = element_text(size=6)) + 
+    labs(title = a)
+  f <- file.path(plot_dir, paste0("gsea_", a, "_top", ntop, ".pdf"))
+  ggsave(f, plot=p, width=w, height=h)
+}
+
+
+```
+
+## LE mel signatures
+
+```{r gsea leading edge}
+
+gsea_leading_edge_matrix <- function(gsea_tbl,
+                                     de_tbl,
+                                     gsea_padj_cutoff=0.05,
+                                     de_padj_cutoff=0.01,
+                                     min_gene_sets=2,
+                                     min_contrasts=2) {
+  
+  # get leading edge from significant gsea results
+  x <- gsea_tbl %>% 
+    dplyr::filter(padj < gsea_padj_cutoff) %>%
+    unnest_longer(leadingEdge, values_to="gene")
+  # join de table
+  x <- left_join(x, de_tbl, by=join_by(gene==gene, contrast==contrast), suffix=c("",".de"))
+  sig_de_genes <- x %>% 
+    dplyr::filter(padj.de < de_padj_cutoff) %>%
+    dplyr::distinct(gene) %>%
+    pull()
+  # keep genes that are significantly de
+  x <- x %>% filter(gene %in% sig_de_genes)
+  # get leading edge genes from significant gsea results
+  x$nes_sign <- factor(sign(x$NES))
+
+  # genes must be in leading edge of at least 'min_contrasts' (same direction)
+  x <- x %>% 
+    dplyr::group_by(gene, pathway, nes_sign) %>% 
+    dplyr::filter(n() >= min_contrasts) %>%
+    dplyr::ungroup() %>%
+    mutate(contrast_pathway = paste0(contrast, ".", pathway))  
+
+  # gsea result must be significant in at least "min_gene_sets" pathways
+  leading_edge_genes <- x %>% 
+    dplyr::group_by(contrast, nes_sign) %>%
+    dplyr::count(gene) %>% 
+    dplyr::filter(n >= min_gene_sets) %>% 
+    dplyr::arrange(desc(n)) %>% 
+    distinct(gene) %>% 
+    pull()
+  leading_edge_genes <- factor(leading_edge_genes)
+  # filter results for leading edge genes
+  x <- x %>% filter(gene %in% leading_edge_genes)
+  
+  # table with genes (rows) vs contrast-pathways (columns)
+  x <- x %>% select(contrast_pathway, gene, log2fc) %>% 
+    pivot_wider(id_cols=gene, names_from=contrast_pathway, values_from=log2fc)
+  m <- x %>% column_to_rownames(var="gene")
+  m[is.na(m)] <- 0
+  return(m)
+}
+
+
+gs_leading_edge_matrix <- function(gs_tbl, gs_names, min_gene_sets=2) {
+  # union of genes in pathways
+  genes <- gs_tbl %>% 
+    filter(gs_name %in% gs_names) %>%
+    distinct(gene) %>%
+    pull()
+  # genes must be in pathways and at least 'min_gene_sets' gene sets
+  tbl <- gs_tbl %>%
+    filter(gene %in% genes, gs_name %in% gs_names) %>%
+    group_by(gene) %>%
+    filter(n() >= min_gene_sets) %>%
+    ungroup()
+  leading_edge_genes <- tbl %>%
+    distinct(gene) %>%
+    pull()
+  leading_edge_genes <- factor(leading_edge_genes)
+  
+  # table with genes (rows) vs pathways (columns)
+  tbl <- tbl %>% 
+    mutate(value = 1) %>%
+    pivot_wider(id_cols=gene, names_from=gs_name, values_from=value)
+  m <- tbl %>% column_to_rownames(var="gene")
+  m[is.na(m)] <- 0
+  return(m)
+}
+
+
+# setup heatmap annotations
+annot_row <- qcds$meta %>%
+  dplyr::select(gene, ishvg) %>%
+  mutate(ishvg = factor(ishvg)) %>%
+  column_to_rownames("gene") %>%
+  as.data.frame()
+
+tbl <- enframe(qcds$gs_pca_unique, name="gs_name", value="gene") %>%
+  unnest(gene)
+tbl <- bind_rows(gs_tbl, tbl)
+
+#
+# PC4
+#
+pathways <- c(
+  "BALDERSON_MELANOCYTIC_UP",
+  "TCGA_MEL_MITF_LOW_DN",
+  "TSOI_MELANOCYTIC",
+  "TSOI_TRANSITORY_MELANOCYTIC",
+  "GAVISH_3CA_MALIGNANT_METAPROGRAM_32_SKIN_PIGMENTATION"
+)
+
+gs_name <- "ITM_PC4_POS_MELANOCYTIC_UNIQUE"
+x <- c(pathways, gs_name)
+m <- gs_leading_edge_matrix(tbl, x, min_gene_sets=1)
+
+# show intersection with CPTAC/prognosis
+genes <- rownames(m)
+length(genes)
+
+# limit to PC4+
+x <- m[m[, gs_name] > 0, ]
+
+# sort rows by row sums
+x <- x[order(rowSums(x), decreasing = TRUE),]
+# sort cols by col sums
+x <- x[, order(colSums(x), decreasing = TRUE)]
+
+p <- pheatmap(x, 
+              scale = "none",
+              color = colorRampPalette(c("blue", "white", "red"))(50),
+              breaks = seq(-1, 1, length.out=51),
+              cellwidth = 6,
+              cellheight = 6,
+              border_color = "black",
+              cluster_rows = FALSE,
+              cluster_cols = FALSE,
+              clustering_distance_rows = "euclidean",
+              clustering_distance_cols = "euclidean",
+              clustering_method = "ward.D2",
+              annotation_row = annot_row,
+              #annotation_colors = color_scales,
+              fontsize_col = 4,
+              fontsize_row = 6)
+w <- 5
+h <- 7
+f <- file.path(plot_dir, "gs_le_pc4.pdf")
+save_pheatmap_pdf(p, filename=f, width=w, height=h)
+
+```
+
+
+# Rimm PCA Validation
+
+## Read Rimm et al melanoma geomx data
+
+```{r rimm et al melanoma dataset}
+
+# dataset specific params
+rimm_geomx_min_counts <- 50000
+
+ds <- stgeomx::read_pkc_dcc(rimm_geomx_annot_xlsx,
+                            wta_pkc_file,
+                            rimm_geomx_dcc_tar,
+                            dcc_dir)
+
+# process dataset
+ds <- stgeomx::preprocess(ds, geomx_negprobe_lod_quantile)
+ds <- stgeomx::merge_probes(ds)
+
+# set filtering thresholds
+ds <- stgeomx::set_thresholds(ds,
+                              min_counts = rimm_geomx_min_counts,
+                              min_auc = geomx_min_auc,
+                              aoi_min_frac_expr = geomx_aoi_min_frac_expr,
+                              gene_min_frac_expr = geomx_gene_min_frac_expr)
+
+p <- stgeomx::plot_aoi_filter(ds, 
+                              min_counts=rimm_geomx_min_counts,
+                              min_auc=geomx_min_auc,
+                              min_frac_expr=geomx_aoi_min_frac_expr)
+p
+w <- 12
+h <- 4
+f <- file.path(plot_dir, "rimm_qc_aoi_filter")
+ggsave(paste0(f, ".png"), p, width=w, height=h)
+ggsave(paste0(f, ".pdf"), p, width=w, height=h)
+
+p <- stgeomx::plot_gene_filter(ds, geomx_gene_min_frac_expr)
+p
+w <- 8
+h <- 8
+f <- file.path(plot_dir, "rimm_qc_gene_filter")
+ggsave(paste0(f, ".png"), p, width=w, height=h)
+ggsave(paste0(f, ".pdf"), p, width=w, height=h)
+
+rimm_mel_ds <- ds
+
+```
+
+## Rimm QC
+
+```{r rimm qc}
+
+s <- rimm_mel_ds$samples
+
+# sample type vs auc (quality)
+p <- ggplot(s, aes(reorder(segment, bg_auc), bg_auc, fill=segment)) +
+  geom_boxplot(outlier.shape = NA, width=0.75) +
+  geom_point(aes(group=segment), alpha=0.7, position=position_jitterdodge(jitter.width=0.25)) +
+  #scale_fill_manual(values = color_scales$sample_type) +
+  theme_bw() +
+  theme(axis.text.x = element_text(color = "black", angle = 90, vjust = 0.5, hjust=1)) +
+  theme(legend.title = element_text(size=8),
+        legend.text = element_text(size=7)) +
+  labs(x="Sample Type", y="snAUC")
+p
+f <- file.path(plot_dir, "rimmds_sample_type_bg_auc.pdf")
+ggsave(f, plot=p, device="pdf", width = 3, height = 3)
+
+```
+
+## Rimm Bgcorrect/normalize
+
+```{r rimm bgcorrect/normalize}
+
+rimm_mel_fds <- stgeomx::bgcorrect(rimm_mel_ds,
+                                   method=bgcorrect_method,
+                                   bw.adjust=bgcorrect_bw_adjust,
+                                   bg.quant=bgcorrect_bg_quant)
+rimm_mel_fds$samples$num_counts_bgcorrect <- colSums(rimm_mel_fds$x)
+# apply filters
+rimm_mel_fds <- stgeomx::apply_filters(rimm_mel_fds)
+# normalize
+rimm_mel_fds <- stgeomx::normalize(rimm_mel_fds, norm_method)
+# log2 cpm
+rimm_mel_fds$log2_norm_cpm <- log2(rimm_mel_fds$x + 1)
+
+nrow(rimm_mel_ds$samples)
+nrow(rimm_mel_fds$samples)
+table(rimm_mel_ds$meta$keep)
+
+# filtered data statistics
+s <- rimm_mel_fds$samples
+nrow(s)
+length(unique(s$SheetID))
+table(s$slide)
+table(s$segment)
+
+```
+
+## Rimm GSVA analysis
+
+```{r rimm gsva}
+
+# use qc pass sample dataset
+s <- rimm_mel_fds$samples
+y <- rimm_mel_fds$log2_norm_cpm
+
+# combined gene sets
+gs <- c(gs_ext,
+        qcds$gs_pca_all,
+        qcds$gs_pca_unique,
+        qcds$gs_metaprog_all,
+        qcds$gs_metaprog_unique)
+
+# run GSVA analysis
+x <- gsva(GSVA::gsvaParam(y, gs))
+rownames(x) <- gsub("HALLMARK_", "H_", rownames(x))
+rownames(x) <- gsub("GAVISH_", "", rownames(x))
+rownames(x) <- gsub("METAPROGRAM_", "", rownames(x))
+rimm_mel_fds$gsva_res <- x
+
+```
+
+## Rimm PCA projection
+
+```{r rimm pca validation}
+
+# rimm data
+s <- rimm_mel_fds$samples
+# matrix of highly variable genes
+g <- intersect(rimm_mel_fds$meta$gene, qcds$hvgenes)
+y <- rimm_mel_fds$log2_norm_cpm[g,]
+
+# predict external datasets
+pca_res <- qcds$pca_res
+pca_res$rotation <- pca_res$rotation[g,]
+pca_res$center <- pca_res$center[g]
+pca_tbl.validation <- predict(pca_res, t(y))
+
+# plots
+pcs <- c("PC1", "PC2", "PC3", "PC4")
+tbl <- as_tibble(pca_tbl.validation[,pcs], rownames="aoi")
+x <- tbl %>% pivot_longer(cols=all_of(pcs), names_to="xpc", values_to="xvalue")
+y <- tbl %>% pivot_longer(cols=all_of(pcs), names_to="ypc", values_to="yvalue")
+tbl <- full_join(x, y, by=join_by(aoi), relationship="many-to-many")
+# tbl <- tbl %>% filter(xpc < ypc)
+tbl <- left_join(tbl, s, by=join_by(aoi))
+tbl <- left_join(tbl, as_tibble(t(rimm_mel_fds$gsva_res), rownames="aoi"), by=join_by(aoi))
+
+
+# pca plots - segment
+p <- ggplot(filter(tbl, xpc < ypc), aes(x=xvalue, y=yvalue, color=segment)) +
+  geom_point(alpha=0.7, size = 0.01) +
+  custom_theme_pca() +
+  facet_grid(ypc ~ xpc)
+p
+f <- file.path(pca_plot_dir, paste0("rimm_pca_pairs_segment", ".pdf"))
+ggsave(f, plot=p, device="pdf", width=5, height=5)
+
+# pca plots - gene sets
+top_gs <- c(top_gs, "TIROSH_AXL_PROGRAM")
+
+
+
+for (gs_name in top_gs) {
+  p <- ggplot(filter(tbl, xpc < ypc), aes(x=xvalue, y=yvalue, color=!!sym(gs_name))) +
+    geom_point(alpha=0.7, size = 0.01) +
+    scale_color_viridis_c() +
+    custom_theme_pca() +
+    facet_grid(ypc ~ xpc)
+  f <- file.path(pca_plot_dir, paste0("rimm_pca_pairs_", gs_name, ".pdf"))
+  ggsave(f, plot=p, device="pdf", width=5, height=5)
+}
+
+```
+
+
+
+
+# ITM cohort
+
+## ITM survival analysis
+
+```{r itm surv analysis}
+
+s <- itds$samples
+surv_obj <- Surv(time = s$os_years, event =  s$vital_status)
+fit <- survfit(surv_obj ~ 1, data = s)
+p <- ggsurvplot(fit,
+                data = s,
+                conf.int = TRUE,
+                #palette = "Reds",
+                xlab = "Years",
+                ylab = "OS",
+                risk.table = TRUE,
+                legend.title = "ITM Patients",
+                break.time.by = 5)
+p
+save_ggsurvplot_pdf(file.path(plot_dir),"itmds_surv_all.pdf",p)
+
+
+s <- itds$samples
+surv_obj <- Surv(time = s$os_years, event =  s$MSS)
+fit <- survfit(surv_obj ~ 1, data = s)
+p <- ggsurvplot(fit,
+                data = s,
+                conf.int = TRUE,
+                #palette = "Reds",
+                xlab = "Years",
+                ylab = "MSS",
+                risk.table = TRUE,
+                legend.title = "ITM Patients",
+                break.time.by = 5)
+p
+save_ggsurvplot_pdf(file.path(plot_dir),"itmds_surv_all_MSS.pdf",p)
+
+s=itds$samples
+surv_obj <- Surv(time = s$os_years, event = s$MSS)
+
+fit <- survfit(surv_obj ~ 1)
+median_res <- surv_median(fit)
+median_res
+
+
+
+
+summary_5y <- summary(fit, times = 5)
+
+five_year_mss <- summary_5y$surv
+five_year_low <- summary_5y$lower
+five_year_up  <- summary_5y$upper
+five_year_mss
+
+five_year_low
+five_year_up
+
+```
+
+### Gene set survival
+
+```{r gs survival analysis}
+
+logrank_pval_cutoff <- 0.05
+
+s <- itds$samples
+y <- rbind(
+  qcds$gsva_ext,
+  qcds$gsva_pca_unique
+)
+y <- y[, s$aoi]
+
+# examine gene set survival
+res <- survival_run_batch(s, y, minprop = surv_minprop)
+table(res$prognosis)
+write_xlsx(list(gs_survres=res),
+           file.path(results_dir, "itds_surv_gs.xlsx"))
+# apply significance cutoffs
+res <- res %>%
+  mutate(prognosis = case_when(
+    (logrank_pval < logrank_pval_cutoff) & (coxph_coef < 0) ~ "poor",
+    (logrank_pval < logrank_pval_cutoff) & (coxph_coef > 0) ~ "good",
+    TRUE ~ "no"
+  ))
+itds$gs_survres <- res
+
+
+# examine gene set survival
+res <- survival_run_batch_MSS(s, y, minprop = surv_minprop)
+table(res$prognosis)
+write_xlsx(list(gs_survres=res),
+           file.path(results_dir, "itds_surv_gs_MSS.xlsx"))
+# apply significance cutoffs
+res <- res %>%
+  mutate(prognosis = case_when(
+    (logrank_pval < logrank_pval_cutoff) & (coxph_coef < 0) ~ "poor",
+    (logrank_pval < logrank_pval_cutoff) & (coxph_coef > 0) ~ "good",
+    TRUE ~ "no"
+  ))
+itds$gs_survres_MSS <- res
+
+
+
+
+# median OS
+gs_name <- "ITM_PC4_POS_MELANOCYTIC_UNIQUE"
+itds$gs_survres_MSS %>%
+  dplyr::filter(variable == "ITM_PC4_POS_MELANOCYTIC_UNIQUE") %>%
+  dplyr::select(
+    variable,
+    surv_median_high,
+    surv_median_low,
+    surv_median_diff,
+    logrank_pval,
+    logrank_padj
+  )
+
+gs_name <- "ITM_PC2_POS_IMMUNE_UNIQUE"
+itds$gs_survres_MSS %>% filter(variable == gs_name) %>% 
+  dplyr::select(variable, surv_median_high, surv_median_low, surv_median_diff,
+         logrank_pval, logrank_padj)
+
+gs_name <- "ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED_UNIQUE"
+itds$gs_survres_MSS %>% filter(variable == gs_name) %>% 
+  dplyr::select(variable, surv_median_high, surv_median_low, surv_median_diff,
+         logrank_pval, logrank_padj)
+
+
+
+
+# median OS
+gs_name <- "ITM_PC4_POS_MELANOCYTIC_UNIQUE"
+itds$gs_survres_MSS %>% filter(variable == "ITM_PC4_POS_MELANOCYTIC_UNIQUE") %>% 
+  dplyr::select(variable, surv_median_high, surv_median_low, surv_median_diff,
+         logrank_pval, logrank_padj)
+
+
+```
+
+
+### Gene set survival plots
+
+```{r itm gs surv plots}
+
+#
+# KM plots
+#
+for (i in 1:nrow(itds$gs_survres)) {
+  row <- itds$gs_survres[i,]
+  p <- plot_survival_result(row$variable, s, y, minprop=surv_minprop)
+  f <- paste0(row$variable, "_", row$prognosis, ".pdf")
+  save_ggsurvplot_pdf(surv_plot_dir, f, p$kmplot, width=7, height=7)
+}
+
+x <- itds$gs_survres %>% mutate(
+  avgdiff = sign(coxph_z) * (avghigh - avglow),
+  neglog10p = -log10(logrank_pval),
+  rank = min_rank(-logrank_test)
+)
+
+nlabel <- 20
+label_data <- filter(x, rank <= nlabel)
+sig_data <- filter(x, logrank_pval < 0.05)
+ns_data <- filter(x, logrank_pval >= 0.05)
+
+p <- ggplot(x, aes(x=avgdiff, y=neglog10p, color=avghigh)) +
+  geom_point(data=ns_data, color="grey", size=1, alpha=0.5) +
+  geom_point(data=sig_data, size=2) + 
+  geom_text_repel(data=label_data, aes(avgdiff, neglog10p, label=variable), color="black", size=2, max.overlaps=Inf) +
+  scale_color_viridis_c(option="turbo") +
+  theme_minimal() + 
+  labs(x="average difference",
+       y="-log10(p-value)")
+f <- file.path(plot_dir, "itds_surv_gs_volcano")
+ggsave(paste0(f, ".png"), p, width=8, height=6)
+ggsave(paste0(f, ".pdf"), p, width=8, height=6)
+p
+
+
+
+itds$gs_survres$HR=1/(itds$gs_survres$coxph_exp_coef)
+itds$gs_survres$up_95=1/(itds$gs_survres$coxph_lower95)
+itds$gs_survres$low_95=1/(itds$gs_survres$coxph_upper95)
+
+
+itds$gs_survres=itds$gs_survres[itds$gs_survres$logrank_pval<0.05,]
+itds$gs_survres <- itds$gs_survres[order(itds$gs_survres$HR), ]
+itds$gs_survres$variable <- factor(itds$gs_survres$variable, levels = itds$gs_survres$variable)
+
+p=ggplot(itds$gs_survres, aes(x = variable, y = HR, color = -log10(logrank_pval))) +
+  geom_segment(aes(y = low_95, yend = up_95, xend = variable), size = 1) +
+  geom_point(size = 4)  +
+  scale_color_viridis_c(option = "D", direction = 1, name = "p-value") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray") + 
+  coord_flip() +
+  theme_minimal()
+p
+f <- file.path(plot_dir, "itds_surv_gs_lollipop")
+ggsave(paste0(f, ".pdf"), p, width=8, height=10)
+
+
+df <- itds$gs_survres %>%
+  arrange(HR) %>%
+  mutate(
+    rank = row_number(),
+    neg_log_pval = -log10(logrank_pval),
+    color_val = ifelse(logrank_pval >= 0.05, NA, neg_log_pval)
+  )
+
+
+p=ggplot(df, aes(x = rank, y = HR)) +
+  geom_point(data = df %>% filter(logrank_pval > 0.05),
+             color = "gray50", size = 3) +
+  geom_point(data = df %>% filter(logrank_pval <= 0.05),
+             aes(color = color_val), size = 3) +
+  scale_color_viridis_c(option = "D", direction = 1,
+                        name = expression(-log[10](p)),
+                        na.value = "gray50") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
+  coord_cartesian(ylim = c(-1, 5))+
+  theme_minimal(base_size = 13) +
+  labs(
+    x = "Rank of HR",
+    y = "Hazard Ratio (HR)"
+  )+ geom_text_repel(
+    data = df %>% filter(logrank_pval < 0.05),
+    aes(label = variable),
+    size = 3, max.overlaps = 10
+  )
+p
+f <- file.path(plot_dir, "itds_surv_gs_scatterplot")
+ggsave(paste0(f, ".pdf"), p, width=9, height=8)
+
+
+```
+
+### Gene set survival plots - MSS
+
+```{r itm gs surv plots}
+
+surv_plot_dir = file.path(results_dir,"surv_plots_MSS")
+# KM plots
+
+s <- itds$samples
+y <- rbind(
+  qcds$gsva_ext,
+  qcds$gsva_pca_unique
+)
+y <- y[, s$aoi]
+
+
+
+#
+for (i in 1:nrow(itds$gs_survres_MSS)) {
+  row <- itds$gs_survres_MSS[i,]
+  p <- plot_survival_result_MSS(row$variable, s, y, minprop=surv_minprop)
+  f <- paste0(row$variable, "_", row$prognosis, ".pdf")
+  save_ggsurvplot_pdf(surv_plot_dir, f, p$kmplot, width=7, height=7)
+}
+
+
+x <- itds$gs_survres_MSS %>% mutate(
+  avgdiff = sign(coxph_z) * (avghigh - avglow),
+  neglog10p = -log10(logrank_pval),
+  rank = min_rank(-logrank_test)
+)
+
+nlabel <- 20
+label_data <- filter(x, rank <= nlabel)
+sig_data <- filter(x, logrank_pval < 0.05)
+ns_data <- filter(x, logrank_pval >= 0.05)
+
+p <- ggplot(x, aes(x=avgdiff, y=neglog10p, color=avghigh)) +
+  geom_point(data=ns_data, color="grey", size=1, alpha=0.5) +
+  geom_point(data=sig_data, size=2) + 
+  geom_text_repel(data=label_data, aes(avgdiff, neglog10p, label=variable), color="black", size=2, max.overlaps=Inf) +
+  scale_color_viridis_c(option="turbo") +
+  theme_minimal() + 
+  labs(x="average difference",
+       y="-log10(p-value)")
+f <- file.path(plot_dir, "itds_surv_gs_volcano_MSS")
+ggsave(paste0(f, ".png"), p, width=8, height=6)
+ggsave(paste0(f, ".pdf"), p, width=8, height=6)
+p
+
+
+
+itds$gs_survres_MSS$HR=1/(itds$gs_survres_MSS$coxph_exp_coef)
+itds$gs_survres_MSS$up_95=1/(itds$gs_survres_MSS$coxph_lower95)
+itds$gs_survres_MSS$low_95=1/(itds$gs_survres_MSS$coxph_upper95)
+
+
+itds$gs_survres_MSS_sig=itds$gs_survres_MSS[itds$gs_survres_MSS$logrank_pval<0.05,]
+itds$gs_survres_MSS_sig <- itds$gs_survres_MSS_sig[order(itds$gs_survres_MSS$HR), ]
+itds$gs_survres_MSS_sig$variable <- factor(itds$gs_survres_MSS_sig$variable, levels = itds$gs_survres_MSS$variable)
+
+p=ggplot(itds$gs_survres_MSS_sig, aes(x = variable, y = HR, color = -log10(logrank_pval))) +
+  geom_segment(aes(y = low_95, yend = up_95, xend = variable), size = 1) +
+  geom_point(size = 4)  +
+  scale_color_viridis_c(option = "D", direction = 1, name = "p-value") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray") + 
+  coord_flip() +
+  theme_minimal()
+p
+f <- file.path(plot_dir, "itds_surv_gs_lollipop_MSS")
+ggsave(paste0(f, ".pdf"), p, width=8, height=10)
+
+
+df <- itds$gs_survres_MSS %>%
+  arrange(HR) %>%
+  mutate(
+    rank = row_number(),
+    neg_log_pval = -log10(logrank_pval),
+    color_val = ifelse(logrank_pval >= 0.05, NA, neg_log_pval)
+  )
+
+
+p=ggplot(df, aes(x = rank, y = HR)) +
+  geom_point(data = df %>% filter(logrank_pval > 0.05),
+             color = "gray50", size = 3) +
+  geom_point(data = df %>% filter(logrank_pval <= 0.05),
+             aes(color = color_val), size = 3) +
+  scale_color_viridis_c(option = "D", direction = 1,
+                        name = expression(-log[10](p)),
+                        na.value = "gray50") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
+  coord_cartesian(ylim = c(-1, 5))+
+  theme_minimal(base_size = 13) +
+  labs(
+    x = "Rank of HR",
+    y = "Hazard Ratio (HR)"
+  )+ geom_text_repel(
+    data = df %>% filter(logrank_pval < 0.05),
+    aes(label = variable),
+    size = 3, max.overlaps = 20
+  )
+p
+f <- file.path(plot_dir, "itds_surv_gs_scatterplot_MSS")
+ggsave(paste0(f, ".pdf"), p, width=6, height=7)
+
+
+```
+
+
+
+### Gene Set survival analysis
+
+```{r itm subtype survival analysis}
+
+# pca gene sets
+s <- itds$samples
+tbl <- t(qcds$gsva_pca_unique[, s$aoi])
+
+# use gsva score cutoffs that give optimal survival difference
+annot_col <- tibble(aoi = rownames(tbl))
+annot_colors <- list()
+color_values = c(lo="#880088", hi="#ffaa00")
+
+gs_name = "ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED_UNIQUE"
+cutoff <- itds$gs_survres_MSS %>% filter(variable == gs_name) %>% pull(cutpoint)
+clust <- ifelse(tbl[,gs_name] > cutoff, "hi", "lo")
+new_col <- paste0(gs_name, "_", "clust")
+ annot_col <- annot_col %>% mutate(!!new_col := clust)
+annot_colors[[new_col]] <- color_values
+
+for (gs_name in colnames(tbl)) {
+  cutoff <- itds$gs_survres_MSS %>% filter(variable == gs_name) %>% pull(cutpoint)
+  clust <- ifelse(tbl[,gs_name] > cutoff, "hi", "lo")
+  new_col <- paste0(gs_name, "_", "clust")
+  annot_col <- annot_col %>% mutate(!!new_col := clust)
+  annot_colors[[new_col]] <- color_values
+}
+annot_col <- column_to_rownames(annot_col, "aoi")
+
+tbl <- as_tibble(tbl, rownames="aoi") %>% 
+  arrange(ITM_PC4_POS_MELANOCYTIC_UNIQUE)
+tbl <- column_to_rownames(tbl, "aoi")
+
+f <- file.path(plot_dir,"itds_pca_gs_cluster_heatmap.pdf")
+w <- 18
+h <- 12
+p <- pheatmap(t(tbl),
+              scale = "none",
+              #color = viridis::turbo(50),
+              color = colorRampPalette(c("navy", "white", "firebrick3"))(50),
+              breaks = seq(-1, 1, length.out=51),
+              annotation_col = annot_col,
+              annotation_colors = annot_colors,
+              border_color = NA,
+              cluster_cols = FALSE,
+              cluster_rows = FALSE,
+              #cutree_cols = nclusters,
+              #cutree_rows = nclusters,
+              cellwidth = 8,
+              cellheight = 8,
+              fontsize = 7,
+              fontsize_row = 8,
+              fontsize_col = 7,
+              show_colnames = FALSE,
+              filename = f, 
+              width = w,
+              height = h)
+
+p
+
+
+```
+
+
+### ITM per-gene survival analysis
+
+```{r itm gene survival analysis}
+
+# samples
+s <- itds$samples
+s$lymph_node <- factor(s$lymph_node)
+s$distant_mets <- factor(s$distant_mets)
+s$it_only <- factor(if_else(s$lymph_node == 0 & s$distant_mets == 0, "itonly", "othermets"))
+
+# gene expression
+y <- itds$log2_norm_cpm
+
+# examine per-gene survival
+res <- survival_run_batch(s, y, minprop = surv_minprop)
+table(res$prognosis)
+survres <- res
+write_xlsx(list(genes_survres=survres),
+           file.path(results_dir, "itds_surv_genes.xlsx"))
+
+
+
+# examine per-gene survival
+res <- survival_run_batch_MSS(s, y, minprop = surv_minprop)
+table(res$prognosis)
+survres <- res
+write_xlsx(list(genes_survres=survres),
+           file.path(results_dir, "itds_surv_genes_MSS.xlsx"))
+
+
+```
+
+### ITM per-gene survival plots
+
+```{r itm gene surv plots}
+
+x <- survres %>% mutate(
+  avgdiff = -sign(coxph_z) * (avghigh - avglow),
+  neglog10p = -log10(logrank_pval),
+  rank = min_rank(-logrank_test)
+)
+
+nlabel <- 30
+label_data <- filter(x, rank <= nlabel)
+sig_data <- filter(x, logrank_padj <= 0.05)
+ns_data <- filter(x, logrank_padj > 0.05)
+
+p <- ggplot(x, aes(x=avgdiff, y=neglog10p, color=avghigh)) +
+  geom_point(data=ns_data, color="grey", size=1, alpha=0.5) +
+  geom_point(data=sig_data, size=2) + 
+  geom_text_repel(data=label_data, aes(avgdiff, neglog10p, label=variable), color="black", size=3, max.overlaps=Inf) +
+  scale_color_viridis_c(option="turbo") +
+  theme_minimal() + 
+  labs(x="mean(good prognosis) - mean(poor prognosis)",
+       y="-log10(p-value")
+f <- file.path(plot_dir, "itds_surv_genes_volcano_MSS")
+ggsave(paste0(f, ".png"), p, width=8, height=6)
+ggsave(paste0(f, ".pdf"), p, width=8, height=6)
+
+
+```
+
+## ITM DE analysis
+
+```{r itm de analysis}
+
+# de params
+de_padj_cutoff <- 0.05
+de_log2fc_cutoff <- 1
+
+
+s <- itds$samples
+s <- s %>% mutate(
+  patient = factor(patient),
+  acral = factor(acral),
+  met_type = factor(met_type),
+  os_under_5yrs = factor(if_else(os_years < 5, 1, 0))
+)
+y <- itds$log2_norm_cpm
+
+
+# init de
+de <- NULL
+
+# acral vs non-acral
+design <- model.matrix(~0 + acral, s)
+contrasts <- makeContrasts(acral = acral1 - acral0,
+                           levels=design)
+res <- run_limma_trend(y, design, contrasts, 
+                       padj_cutoff=de_padj_cutoff, 
+                       log2fc_cutoff=de_log2fc_cutoff)
+table(res$contrast, res$de)
+de <- bind_rows(de, res)
+
+
+# overall survival
+design <- model.matrix(~0 + os_under_5yrs, s)
+contrasts <- makeContrasts(os_under_5yrs = os_under_5yrs1 - os_under_5yrs0,
+                           levels=design)
+res <- run_limma_trend(y, design, contrasts, 
+                       padj_cutoff=de_padj_cutoff, 
+                       log2fc_cutoff=de_log2fc_cutoff)
+table(res$contrast, res$de)
+de <- bind_rows(de, res)
+
+# in-transit only disease
+design <- model.matrix(~0 + met_type, s)
+colnames(design) <- levels(s$met_type)
+contrasts <- makeContrasts(local_vs_met = othermets - itonly,
+                           levels=design)
+res <- run_limma_trend(y, design, contrasts,
+                       padj_cutoff=de_padj_cutoff,
+                       log2fc_cutoff=de_log2fc_cutoff)
+table(res$contrast, res$de)
+de <- bind_rows(de, res)
+
+# write results
+table(de$contrast, de$de)
+write_xlsx(de, file.path(results_dir, "itds_de_results.xlsx"))
+
+itds$de <- de
+write_xlsx(itds$de[itds$de$contrast=="acral",], file.path(results_dir, "itds_de_acral.xlsx"))
+
+# merged de analyses
+de_merged <- de %>% dplyr::select(gene, contrast, log2fc, pval, de) %>%
+  pivot_wider(names_from = contrast, values_from = c(log2fc, pval, de))
+
+```
+
+
+## ITM DE Volcano plots
+```{r itm de volcano plots}
+
+for (mycontrast in unique(itds$de$contrast)) {
+  x <- filter(itds$de, contrast == mycontrast)
+  # join survival results
+  p <- plot_de_volcano(x) + 
+    labs(title="Volcano Plot", subtitle=mycontrast)
+  f <- paste0("itds_de_volcano_", mycontrast, ".pdf")
+  ggsave(file.path(plot_dir, f), p, width=8, height=8)
+  f <- paste0("itds_de_volcano_", mycontrast, ".png")
+  ggsave(file.path(plot_dir, f), p, width=8, height=8)
+}
+
+```
+
+## ITM DE GSEA
+
+```{r itm de gsea analysis}
+
+gsea_nperms <- 10000
+gsea <- NULL
+
+gs <- c(
+  gs_ext,
+  qcds$gs_pca_unique
+)
+
+# TODO: running fgsea at once will constrain the adjusted p-values
+# running in batches may be more reasonable
+gsea <- fgsea_run_batch(itds$de, gs, fgsea_eps=0, fgsea_nperms=gsea_nperms, fgsea_nproc=0)
+itds$gsea_de <- gsea
+
+# write significant results for acral
+tbl <- gsea %>% 
+  filter(contrast == "acral", padj < 0.05) %>%
+  mutate(leadingEdge = map_chr(leadingEdge, ~ paste(.x, collapse = ",")))
+
+# write
+saveRDS(gsea, file = file.path(results_dir, "itm_de_gsea.rds"))
+writexl::write_xlsx(tbl, file.path(results_dir, "itm_de_gsea_acral_results.xlsx"))
+
+
+```
+
+
+## ITM DE GSEA plots
+
+```{r itm de gsea plots}
+
+gsea_padj_cutoff <- 0.05
+
+# acral
+tbl <- itds$gsea_de %>% filter(padj < gsea_padj_cutoff, contrast == "acral")
+
+# groups
+
+# PCA signatures
+gsea_pca <- tbl %>% 
+  filter(str_starts(pathway, "ITM_")) %>%
+  mutate(group = "ITM-PCA")
+
+# Tsoi signatures
+gsea_tsoi <- tbl %>%
+  filter(str_starts(pathway, "TSOI_")) %>%
+  mutate(group = "Tsoi")
+
+# Balderson signatures
+gsea_balderson <- tbl %>%
+  filter(str_starts(pathway, "BALDERSON_")) %>%
+  mutate(group = "Balderson")
+
+# Tirosh signatures
+gsea_tirosh <- tbl %>%
+  filter(str_starts(pathway, "TIROSH_")) %>%
+  mutate(group = "Tirosh")
+
+# Pozniak signatures
+gsea_pozniak <- tbl %>%
+  filter(str_starts(pathway, "POZNIAK_")) %>%
+  mutate(group = "Pozniak")
+
+# Hu signatures
+gsea_hu <- tbl %>%
+  filter(str_starts(pathway, "HU_")) %>%
+  mutate(group = "Hu")
+
+
+group_levels <- c("ITM-PCA", "Tirosh", "Tsoi", "Balderson", "Pozniak", "Hu")
+
+gsea_tbl <- bind_rows(gsea_hu, gsea_pozniak, gsea_tirosh, gsea_tsoi, gsea_balderson, gsea_pca)
+gsea_tbl <- gsea_tbl %>% mutate(
+  neglog10padj = -log10(padj),
+  neglog10padj = ifelse(neglog10padj > 10, 10, neglog10padj),
+  pathway = fct_reorder(pathway, NES),
+  group = factor(group, levels=group_levels)
+)
+
+p <- ggplot(gsea_tbl, aes(x=pathway, y=NES, fill=neglog10padj)) +
+  geom_col() +
+  facet_grid(~ group, scales="free_x", space="free") + 
+  #facet_grid(group ~ ., scales = "free", space = "free") +
+  scale_fill_viridis_c(option = "D", direction = 1, name = "−log10(padj)") +
+  labs(
+    x = "Signature",
+    y = "Normalized Enrichment Score"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size=7, color="black", angle=90, vjust=0.5, hjust=1),
+    axis.text.y = element_text(size=7),
+    strip.text = element_text(face = "bold"),
+    legend.position = "right",
+    legend.text = element_text(size=7)
+  )
+
+f <- file.path(plot_dir,"itm_gsea_de_acral_barplot.pdf")
+ggsave(f, plot=p, device="pdf", width=6, height=6)
+
+f <- file.path(plot_dir,"itm_gsea_de_acral_barplot.png")
+ggsave(f, plot=p, device="png", width=6, height=6)
+
+
+p
+
+```
+
+
+## ITM ICI survival analysis
+```{r itm ICI survival analysis}
+# read treatment annot file
+itm_treatment_annot=read.csv(file.path(geomx_dir,"ITM_treatment_annotation.csv"))
+itm_treatment_annot$patient=itm_treatment_annot$Unique.ID
+
+s=itds$samples
+s <- s %>%
+  left_join(itm_treatment_annot[, c("patient", "ICI")], by = "patient")
+
+
+gs_gsva_res=qcds$gsva_pca_unique[,s$aoi]
+gs_gsva_res1=as.data.frame(t(gs_gsva_res))
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC4_POS_MELANOCYTIC_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint, "PC4_high","PC4_low")
+gs_gsva_res1$PC4_POS_cluster=cluster
+
+s$PC4_POS_cluster=gs_gsva_res1$PC4_POS_cluster
+
+
+# ICI survival analysis
+p=survival_plot_groups_MSS(s,"ICI")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir),"ITM_surv_ICI_MSS.pdf",p)
+
+survival_calc_hr_ci(
+  data      = s,
+  time      = "os_years",
+  event     = "MSS",
+  var = "ICI"
+)
+
+
+## PC4 low samples
+s_PC4_low=s[s$PC4_POS_cluster=="PC4_low",]
+
+p=survival_plot_groups_MSS(s_PC4_low,"ICI")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir),"ITM_surv_PC4_low_ICI_MSS.pdf",p)
+
+survival_calc_hr_ci(
+  data      = s_PC4_low,
+  time      = "os_years",
+  event     = "MSS",
+  var = "ICI"
+)
+
+
+## PC4 high samples
+s_PC4_high=s[s$PC4_POS_cluster=="PC4_high",]
+
+
+p=survival_plot_groups_MSS(s_PC4_high,"ICI")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir),"ITM_surv_PC4_high_ICI_MSS.pdf",p)
+
+survival_calc_hr_ci(
+  data      = s_PC4_high,
+  time      = "os_years",
+  event     = "MSS",
+  var = "ICI"
+)
+
+
+
+# Interaction analysis
+s$PC4_POS_cluster <- factor(s$PC4_POS_cluster, levels = c("PC4_low", "PC4_high"))
+s$ICI <- factor(s$ICI, levels = c(0, 1))
+surv=Surv(time=s$os_years,event=s$MSS)
+cox_model = coxph(surv ~ ICI+PC4_POS_cluster+ICI*PC4_POS_cluster, data = s)
+summary(cox_model)
+
+
+
+# Expression of melanocytic signature in ICI_0 vs ICI_1
+gs_gsva_res1=as.data.frame(t(gs_gsva_res))
+gs_gsva_res1$ICI=s$ICI
+
+
+pc4_0 <- gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE[gs_gsva_res1$ICI == 0]
+pc4_1 <- gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE[gs_gsva_res1$ICI == 1]
+
+max_len <- max(length(pc4_0), length(pc4_1))
+
+pc4_0 <- c(pc4_0, rep(NA, max_len - length(pc4_0)))
+pc4_1 <- c(pc4_1, rep(NA, max_len - length(pc4_1)))
+
+df_ICI_PC4 <- data.frame(
+  ICI_0 = pc4_0,
+  ICI_1 = pc4_1
+)
+
+write_xlsx(df_ICI_PC4,
+             file.path(results_dir, paste0("ITM_ICI_group_pc4_cluster_scores.xlsx")))
+
+
+# boxplot
+df_long <- df_ICI_PC4 %>%
+  pivot_longer(cols = everything(), names_to = "Group", values_to = "PC4") %>%
+  drop_na()
+
+t_test_res <- t.test(PC4 ~ Group, data = df_long, var.equal = FALSE)
+p_val <- t_test_res$p.value
+
+ggplot(df_long, aes(x = Group, y = PC4, fill = Group)) +
+  geom_boxplot(width = 0.2, outlier.shape = NA, alpha = 0.8) +
+  stat_summary(fun = mean, geom = "point", shape = 20, size = 3, color = "black") +
+  labs(title = "PC4 value by ICI group",
+       y = "PC4 score",
+       x = "ICI Group") +
+  annotate("text", x = 1.5, y = max(df_long$PC4, na.rm = TRUE), 
+           label = paste0("p = ", format.pval(p_val, digits = 4)), 
+           size = 5, hjust = 0.5) +
+  theme_minimal()
+
+p_val
+```
+
+
+
+## ITM met type survival analysis
+```{r itm met type survival analysis}
+
+s=itds$samples
+
+s$met_group <- ifelse(s$distant_mets==1, "ITMD",
+                             ifelse(s$distant_mets==0 & s$lymph_node==0, "ITMO", "ITMN"))
+s$met_group <- factor(s$met_group, levels = c("ITMO", "ITMN","ITMD"))
+
+gs_gsva_res=qcds$gsva_pca_unique[,s$aoi]
+gs_gsva_res1=as.data.frame(t(gs_gsva_res))
+
+
+# cutpoint from your MSS survival table
+cutpoint <- itds$gs_survres_MSS %>%
+  dplyr::filter(variable == "ITM_PC4_POS_MELANOCYTIC_UNIQUE") %>%
+  dplyr::pull(cutpoint)
+
+gs_gsva_res1$PC4_POS_cluster <- ifelse(
+  gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint,
+  "PC4_high", "PC4_low"
+)
+
+# align by aoi (IMPORTANT)
+s$PC4_POS_cluster <- gs_gsva_res1[as.character(s$aoi), "PC4_POS_cluster"]
+
+s$PC4_POS_cluster <- factor(s$PC4_POS_cluster, levels = c("PC4_low", "PC4_high"))
+s$met_group <- factor(s$met_group, levels = c("ITMO", "ITMN", "ITMD"))
+
+p <- survival_plot_groups_MSS(s, "met_group")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir), "ITM_surv_met_group_MSS.pdf", p)
+
+
+survival_calc_hr_ci(
+  data      = s[s$met_group=="ITMD",],
+  time      = "os_years",
+  event     = "MSS",
+  var = "PC4_POS_cluster"
+)
+
+for (g in levels(s$met_group)) {
+  s_g <- s %>% dplyr::filter(met_group == g)
+
+  if (dplyr::n_distinct(s_g$PC4_POS_cluster[!is.na(s_g$PC4_POS_cluster)]) < 2) {
+    message("Skip ", g, ": only one PC4 cluster present.")
+    next
+  }
+
+  p <- survival_plot_groups_MSS(s_g, "PC4_POS_cluster")
+  p
+  save_ggsurvplot_pdf(
+    file.path(surv_plot_dir),
+    paste0("ITM_surv_", g, "_PC4_cluster_MSS.pdf"),
+    p
+  )
+}
+
+
+##
+s$met_group <- factor(s$met_group, levels = c("ITMO", "ITMN", "ITMD"))
+
+gs_name <- "ITM_PC4_POS_MELANOCYTIC_UNIQUE"
+
+stopifnot("aoi" %in% colnames(s))
+stopifnot(gs_name %in% colnames(gs_gsva_res1))
+
+df_plot <- s %>%
+  mutate(aoi = as.character(aoi)) %>%
+  dplyr::select(aoi, met_group) %>%
+  mutate(score = gs_gsva_res1[aoi, gs_name]) %>%
+  filter(!is.na(met_group), !is.na(score))
+
+p <- ggplot(df_plot, aes(x = met_group, y = score)) +
+  geom_violin(trim = FALSE) +
+  geom_boxplot(width = 0.15, outlier.shape = NA) +
+  geom_jitter(width = 0.12, size = 0.8, alpha = 0.6) +
+  labs(x = NULL, y = gs_name) +
+  theme_classic()
+
+p
+
+v_ITMO <- df_plot$score[df_plot$met_group == "ITMO"]
+v_ITMN <- df_plot$score[df_plot$met_group == "ITMN"]
+v_ITMD <- df_plot$score[df_plot$met_group == "ITMD"]
+
+max_len <- max(length(v_ITMO), length(v_ITMN), length(v_ITMD))
+
+pad_na <- function(v, n) c(v, rep(NA_real_, n - length(v)))
+
+df_wide <- data.frame(
+  ITMO = pad_na(v_ITMO, max_len),
+  ITMN = pad_na(v_ITMN, max_len),
+  ITMD = pad_na(v_ITMD, max_len)
+)
+
+df_wide
+write.csv(
+  df_wide,
+  file = file.path(results_dir,"ITM_PC4_POS_MELANOCYTIC_UNIQUE_by_met_group.csv"),
+  row.names = FALSE
+)
+
+```
+
+
+## ITM acral subtype survival analysis
+```{r itm acral survival analysis}
+
+
+s=itds$samples
+
+# acral survival analysis
+p=survival_plot_groups_MSS(s,"acral")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir),"ITM_surv_acral_MSS.pdf",p)
+
+
+survival_calc_hr_ci(
+  data      = s,
+  time      = "os_years",
+  event     = "MSS",
+  var = "acral"
+)
+
+
+
+
+```
+
+
+## ITM sample date survival analysis
+```{r itm sample date surv analysis}
+
+s=itds$samples
+
+s$era <- ifelse(
+  as.integer(format(s$sample_date, "%Y")) < 2012,
+  "2000-2011",
+  "2012-2020"
+)
+
+s$era <- factor(s$era, levels = c("2000-2011", "2012-2020"))
+
+# ---- PC4_high/low (same as above, align by aoi) ----
+gs_gsva_res  <- qcds$gsva_pca_unique[, s$aoi]
+gs_gsva_res1 <- as.data.frame(t(gs_gsva_res))
+
+cutpoint <- itds$gs_survres_MSS %>%
+  dplyr::filter(variable == "ITM_PC4_POS_MELANOCYTIC_UNIQUE") %>%
+  dplyr::pull(cutpoint)
+
+gs_gsva_res1$PC4_POS_cluster <- ifelse(
+  gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint,
+  "PC4_high", "PC4_low"
+)
+
+s$PC4_POS_cluster <- gs_gsva_res1[as.character(s$aoi), "PC4_POS_cluster"]
+s$PC4_POS_cluster <- factor(s$PC4_POS_cluster, levels = c("PC4_low", "PC4_high"))
+
+p <- survival_plot_groups_MSS(s, "era")
+p
+save_ggsurvplot_pdf(file.path(surv_plot_dir), "ITM_surv_era_MSS.pdf", p)
+
+for (e in levels(s$era)) {
+  s_e <- s %>% dplyr::filter(era == e)
+
+  if (dplyr::n_distinct(s_e$PC4_POS_cluster[!is.na(s_e$PC4_POS_cluster)]) < 2) {
+    message("Skip ", e, ": only one PC4 cluster present.")
+    next
+  }
+
+  p <- survival_plot_groups_MSS(s_e, "PC4_POS_cluster")
+  p
+  save_ggsurvplot_pdf(
+    file.path(surv_plot_dir),
+    paste0("ITM_surv_", gsub("[^0-9A-Za-z]+", "_", e), "_PC4_cluster_MSS.pdf"),
+    p
+  )
+}
+
+
+survival_calc_hr_ci(
+  data      = s,
+  time      = "os_years",
+  event     = "MSS",
+  var = "era"
+)
+
+
+
+```
+
+
+
+## ITM multivariate survival analysis
+```{r itm multivariate survival analysis}
+
+gs_gsva_res1=as.data.frame(t(gs_gsva_res))
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC1_POS_TRANSITORY_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC1_POS_TRANSITORY_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC1_POS_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC1_NEG_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC2_POS_IMMUNE_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC2_POS_IMMUNE_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC2_POS_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC3_POS_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC3_POS_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC3_POS_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC3_NEG_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC4_POS_MELANOCYTIC_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC4_POS_cluster=cluster
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC4_NEG_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint, "high","low")
+gs_gsva_res1$PC4_NEG_cluster=cluster
+
+
+for (gs_name in c("ITM_PC1_POS_TRANSITORY_UNIQUE",
+                  "ITM_PC1_NEG_IMMUNE_UNDIFFERENTIATED_UNIQUE",
+                  "ITM_PC2_POS_IMMUNE_UNIQUE",
+                  "ITM_PC3_POS_UNIQUE",
+                  "ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE",
+                  "ITM_PC4_NEG_UNIQUE")) {
+  
+  df_wide <- gs_gsva_res1 %>%
+    group_by(PC4_POS_cluster) %>%
+    mutate(row_id = row_number()) %>%
+    ungroup() %>%
+    pivot_wider(
+      id_cols = row_id,
+      names_from = PC4_POS_cluster,
+      values_from = !!sym(gs_name)
+    ) %>%
+    dplyr::select(-row_id)
+
+  df_final <- bind_rows(df_wide, as_tibble(as.list(setNames(rep(NA, ncol(df_wide)), names(df_wide)))))
+
+  write_xlsx(df_final,
+             file.path(results_dir, paste0("ITM_pc4_pos_cluster_scores_test_", gs_name, ".xlsx")))
+}
+
+s$PC1_POS_cluster=gs_gsva_res1$PC1_POS_cluster
+
+s$PC2_POS_cluster=gs_gsva_res1$PC2_POS_cluster
+
+s$PC3_NEG_cluster=gs_gsva_res1$PC3_NEG_cluster
+
+s$PC4_POS_cluster=gs_gsva_res1$PC4_POS_cluster
+
+
+
+s$ITM_PC1_POS_TRANSITORY_UNIQUE=gs_gsva_res1$ITM_PC1_POS_TRANSITORY_UNIQUE
+
+s$ITM_PC2_POS_IMMUNE_UNIQUE=gs_gsva_res1$ITM_PC2_POS_IMMUNE_UNIQUE
+
+s$ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE=gs_gsva_res1$ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE
+
+s$ITM_PC4_POS_MELANOCYTIC_UNIQUE=gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE
+
+
+
+s$acral <- factor(s$acral, levels = c(0, 1))
+s$ICI <- factor(s$ICI, levels = c(0, 1))
+
+s$met_group <- ifelse(s$distant_mets==1, "ITMD",
+                             ifelse(s$distant_mets==0 & s$lymph_node==0, "ITMO", "ITMN"))
+s$met_group <- factor(s$met_group, levels = c("ITMO", "ITMN","ITMD"))
+
+s$PC1_POS_cluster <- factor(s$PC1_POS_cluster, levels = c("low", "high"))
+s$PC1_NEG_cluster <- factor(s$PC1_NEG_cluster, levels = c("low", "high"))
+
+s$PC2_POS_cluster <- factor(s$PC2_POS_cluster, levels = c("low", "high"))
+
+s$PC3_POS_cluster <- factor(s$PC3_POS_cluster, levels = c("low", "high"))
+s$PC3_NEG_cluster <- factor(s$PC3_NEG_cluster, levels = c("low", "high"))
+
+s$PC4_POS_cluster <- factor(s$PC4_POS_cluster, levels = c("low", "high"))
+s$PC4_NEG_cluster <- factor(s$PC4_NEG_cluster, levels = c("low", "high"))
+
+
+surv=Surv(time=s$os_years,event=s$vital_status)
+cox_model = coxph(surv ~ acral + ICI + met_group + era + PC1_POS_cluster + PC2_POS_cluster + PC3_NEG_cluster + PC4_POS_cluster , data = s)
+
+p=forest_model(cox_model)
+p
+
+
+s$era <- ifelse(
+  as.integer(format(s$sample_date, "%Y")) < 2012,
+  "2000-2011",
+  "2012-2020"
+)
+
+surv=Surv(time=s$os_years,event=s$MSS)
+cox_model = coxph(surv ~ acral + ICI + met_group + era + ITM_PC1_POS_TRANSITORY_UNIQUE + ITM_PC2_POS_IMMUNE_UNIQUE + ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE + ITM_PC4_POS_MELANOCYTIC_UNIQUE , data = s)
+
+p=forest_model(cox_model)
+p
+
+ggsave(
+  filename = file.path(plot_dir,"itm_multi_cox_forest_MSS.pdf"),
+  plot = p,
+  width = 10,
+  height = 6,
+  units = "in"
+)
+
+
+```
+
+
+
+
+## ITM tumor purity analysis
+```{r itm tumor purity analysis}
+
+gs_gsva_res=qcds$gsva_pca_unique[,s$aoi]
+gs_gsva_res1=as.data.frame(t(gs_gsva_res))
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC4_POS_MELANOCYTIC_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC4_POS_MELANOCYTIC_UNIQUE > cutpoint, "PC4_high","PC4_low")
+gs_gsva_res1$PC4_POS_cluster=cluster
+
+s$PC4_POS_cluster=gs_gsva_res1$PC4_POS_cluster
+
+
+cutpoint=itds$gs_survres_MSS[itds$gs_survres_MSS$variable=="ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE",]$cutpoint
+cluster <- ifelse(gs_gsva_res1$ITM_PC3_NEG_STROMA_NEURAL_CREST_UNIQUE > cutpoint, "PC3_high","PC3_low")
+gs_gsva_res1$PC3_NEG_cluster=cluster
+
+s$PC3_NEG_cluster=gs_gsva_res1$PC3_NEG_cluster
+
+
+itm_cibersortx_score = qcds$cibersortx_score[s$aoi,]
+
+itm_cibersortx_score$PC4_POS_cluster = s$PC4_POS_cluster
+
+
+# write csv
+# split
+imm_high <- itm_cibersortx_score %>%
+  filter(PC4_POS_cluster == "PC4_high") %>%
+  pull(Immune)
+
+imm_low <- itm_cibersortx_score %>%
+  filter(PC4_POS_cluster == "PC4_low") %>%
+  pull(Immune)
+
+# align lengths
+n_max <- max(length(imm_high), length(imm_low))
+
+imm_df <- tibble(
+  PC4_high = imm_high[seq_len(n_max)],
+  PC4_low  = imm_low [seq_len(n_max)]
+)
+
+# write
+write_csv(
+  imm_df,
+  file.path(results_dir, "Cibersortx_Immune_PC4_high_low.csv")
+)
+
+# split
+str_high <- itm_cibersortx_score %>%
+  filter(PC4_POS_cluster == "PC4_high") %>%
+  pull(Stroma)
+
+str_low <- itm_cibersortx_score %>%
+  filter(PC4_POS_cluster == "PC4_low") %>%
+  pull(Stroma)
+
+# align lengths
+n_max <- max(length(str_high), length(str_low))
+
+str_df <- tibble(
+  PC4_high = str_high[seq_len(n_max)],
+  PC4_low  = str_low [seq_len(n_max)]
+)
+
+# write
+write_csv(
+  str_df,
+  file.path(results_dir, "Cibersortx_Stroma_PC4_high_low.csv")
+)
+
+
+```
+
+
+# BRAF mutation - PC4 melanocytic
+```{r BRAF mutation}
+
+gs_gsva_res1 = as.data.frame(t(qcds$gsva_pca_unique))
+
+s <- qcds$samples %>%
+  group_by(patient) %>%
+  slice_min(sample_date, n=1) %>%
+  ungroup()
+
+gs_name <- "ITM_PC4_POS_MELANOCYTIC_UNIQUE"
+
+stopifnot(gs_name %in% colnames(gs_gsva_res1))
+
+df_plot <- s %>%
+  mutate(
+    aoi = as.character(aoi),
+    BRAF = as.character(BRAF)
+  ) %>%
+  filter(!is.na(BRAF), BRAF != "") %>% 
+  dplyr::select(aoi, BRAF) %>%
+  mutate(score = gs_gsva_res1[aoi, gs_name]) %>%
+  filter(!is.na(score))
+
+p <- ggplot(df_plot, aes(x = BRAF, y = score)) +
+  geom_violin(trim = FALSE) +
+  geom_boxplot(width = 0.15, outlier.shape = NA) +
+  geom_jitter(width = 0.12, size = 0.8, alpha = 0.6) +
+  labs(x = "BRAF status", y = gs_name) +
+  theme_classic()
+
+p
+
+
+braf_levels <- unique(df_plot$BRAF)
+
+score_list <- lapply(braf_levels, function(b) {
+  df_plot$score[df_plot$BRAF == b]
+})
+
+max_len <- max(sapply(score_list, length))
+
+pad_na <- function(v, n) c(v, rep(NA_real_, n - length(v)))
+
+df_wide <- as.data.frame(
+  lapply(score_list, pad_na, n = max_len)
+)
+
+colnames(df_wide) <- braf_levels
+
+df_wide
+
+write.csv(
+  df_wide,
+  file = file.path(results_dir,"ITM_PC4_POS_MELANOCYTIC_UNIQUE_by_BRAF.csv"),
+  row.names = FALSE
+)
+
+
+
+```
+
+
+
+
+# Compare different lesions from the same ITM patients
+```{r diff lesions analysis}
+
+
+samples_earliest <- qcds$samples %>%
+  filter(sample_type %in% c("it", "ln", "met")) %>%
+  group_by(patient, sample_type) %>%
+  arrange(is.na(sample_date), sample_date, .by_group = TRUE) %>%
+  slice(1) %>%
+  ungroup()
+
+patients_multi_type <- samples_earliest %>%
+  group_by(patient) %>%
+  summarise(
+    n_sample_type = n_distinct(sample_type),
+    sample_types  = paste(sort(unique(sample_type)), collapse = ", "),
+    has_it = any(sample_type == "it"),
+    .groups = "drop"
+  ) %>%
+  filter(n_sample_type > 1, has_it)
+
+patients_multi_type
+
+patients_use <- patients_multi_type$patient
+pc4_tbl <- qcds$gsva_pca_unique["ITM_PC4_POS_MELANOCYTIC_UNIQUE", ] %>%
+  as.numeric() %>%
+  setNames(colnames(qcds$gsva_pca_unique)) %>%
+  tibble::enframe(name = "aoi", value = "PC4_MEL")
+
+plot_df <- samples_earliest %>%
+  filter(patient %in% patients_use) %>%
+  left_join(pc4_tbl, by = "aoi") %>%
+  filter(!is.na(PC4_MEL))
+
+plot_df <- plot_df %>%
+  mutate(
+    sample_type = factor(
+      sample_type,
+      levels = c("it", "ln", "met")
+    )
+  )
+
+write.csv(plot_df, file=file.path("C:/Users/ziyin/University of Michigan Dropbox/MED-mctp-iyerlab/projects/st_mel/manuscript/submission_2024-11-25/results_resubmission/multi_lesion_comparison_df.csv"), row.names = FALSE)
+
+p <- ggplot(
+  plot_df,
+  aes(
+    x = sample_type,
+    y = PC4_MEL,
+    group = patient,
+    color = patient
+  )
+) +
+  geom_line(linewidth = 0.6, alpha = 0.8) +
+  geom_point(size = 2.3) +
+  scale_color_viridis_d(option = "turbo") +
+  labs(
+    x = "Lesion type",
+    y = "ITM PC4 melanocytic score",
+    title = "Within-patient comparison across lesions",
+    color = "Patient"
+  ) +
+  theme_bw() +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    legend.position = "right"
+  )
+
+p
+
+ggsave(
+  filename = file.path(plot_dir, "within_patient_PC1_neg.pdf"),
+  plot = p,
+  device = "pdf",
+  width = 6,
+  height = 4
+)
+
+
+
+```
+
+
+
+# Validation
+
+## TCGA SKCM cohort
+
+```{r TCGA data}
+
+TCGA_exp <- read.csv(
+  file = file.path(geomx_dir, "TCGA_exp.csv"),
+  row.names = 1,
+  check.names = FALSE
+)
+
+TCGA_sample <- read.csv(
+  file = file.path(geomx_dir, "TCGA_samples_annot.csv"),
+  row.names = 1,
+  check.names = FALSE
+)
+
+
+TCGA_sample_filtered=TCGA_sample[!is.na(TCGA_sample$demographic.days_to_death) & 
+                 TCGA_sample$demographic.days_to_death != 0, ]
+TCGA_sample_filtered$demographic.vital_status=1
+rownames(TCGA_sample_filtered)=TCGA_sample_filtered$library
+
+
+TCGA_exp=TCGA_exp[,TCGA_sample_filtered$library]
+TCGA_exp=as.matrix(TCGA_exp)
+
+
+
+# GSVA
+gs=c(gs_ext,qcds$gs_pca_all,qcds$gs_pca_unique)
+tcga_gsva_res=gsva(GSVA::gsvaParam(TCGA_exp, gs))
+
+
+rownames(tcga_gsva_res) <- gsub("HALLMARK_", "H_", rownames(tcga_gsva_res))
+rownames(tcga_gsva_res) <- gsub("GAVISH_", "", rownames(tcga_gsva_res))
+rownames(tcga_gsva_res) <- gsub("METAPROGRAM_", "", rownames(tcga_gsva_res))
+
+
+TCGA_sample_filtered$vital_status=1
+
+TCGA_sample_filtered$os_years=TCGA_sample_filtered$demographic.days_to_death
+
+# survival analysis
+
+survival_run_batch_by_ratio_plot <- function(sample_tbl, score_matrix, gs) {
+
+  for (i in seq_len(nrow(gs))) {
+    rowname <- gs$variable[i]
+    nhigh <- gs$nhigh[i]
+    nlow <- gs$nlow[i]
+    total_orig <- nhigh + nlow
+
+    if (!(rowname %in% rownames(score_matrix))) {
+      message("Skipping ", rowname, ": not found in score_matrix.")
+      next
+    }
+
+    prop_high <- nhigh / total_orig
+
+    score_vector <- as.numeric(score_matrix[rowname, rownames(sample_tbl)])
+    
+    if (any(is.na(score_vector))) {
+      message("Skipping ", rowname, ": contains NA in score.")
+      next
+    }
+
+    tbl <- bind_cols(sample_tbl, score = score_vector) %>%
+      arrange(desc(score))
+
+    total_n <- nrow(tbl)
+    n_high <- round(total_n * prop_high)
+    n_low <- total_n - n_high
+
+    tbl$group <- c(rep("high", n_high), rep("low", n_low))
+
+    p=survival_plot_groups(tbl,"group")
+    save_ggsurvplot_pdf(file.path(results_dir,"surv_plots","TCGA"),paste0(rowname,".pdf"),p)
+}}
+
+#survival_run_batch_by_ratio_plot(TCGA_sample_filtered, tcga_gsva_res, itds$gs_survres)
+
+
+
+
+
+
+survival_run_batch_by_ratio <- function(sample_tbl, score_matrix, gs) {
+  res <- NULL
+
+  for (i in seq_len(nrow(gs))) {
+    rowname <- gs$variable[i]
+    nhigh <- gs$nhigh[i]
+    nlow <- gs$nlow[i]
+    total_orig <- nhigh + nlow
+
+    if (!(rowname %in% rownames(score_matrix))) {
+      message("Skipping ", rowname, ": not found in score_matrix.")
+      next
+    }
+
+    prop_high <- nhigh / total_orig
+
+    score_vector <- as.numeric(score_matrix[rowname, rownames(sample_tbl)])
+ 
+    if (any(is.na(score_vector))) {
+      message("Skipping ", rowname, ": contains NA in score.")
+      next
+    }
+    tbl <- bind_cols(sample_tbl, score = score_vector) %>%
+      arrange(desc(score))
+
+    total_n <- nrow(tbl)
+    n_high <- round(total_n * prop_high)
+    n_low <- total_n - n_high 
+
+    tbl$group <- c(rep("high", n_high), rep("low", n_low))
+    tryCatch(
+      {
+        tbl$group <- relevel(factor(tbl$group), ref = "high")
+
+        fit <- coxph(Surv(os_years, vital_status) ~ group, data = tbl)
+        sfit <- summary(fit)
+
+        avgexprbygroup <- tbl %>%
+          group_by(group) %>%
+          summarize(mean = mean(score), .groups = "drop")
+
+        avghigh <- avgexprbygroup %>% filter(group == "high") %>% pull(mean)
+        avglow <- avgexprbygroup %>% filter(group == "low") %>% pull(mean)
+
+        logrank_test <- sfit$sctest["test"]
+        logrank_pval <- sfit$sctest["pvalue"]
+
+        res.coef <- sfit$coefficients
+        colnames(res.coef) <- c("coxph_coef", "coxph_exp_coef", "coxph_se", "coxph_z", "coxph_p")
+
+        coxph_lower95 <- sfit$conf.int[, "lower .95"]
+        coxph_upper95 <- sfit$conf.int[, "upper .95"]
+
+        x <- bind_cols(
+          variable = rowname,
+          nhigh = n_high,
+          nlow = n_low,
+          avghigh = avghigh,
+          avglow = avglow,
+          as.data.frame(res.coef),
+          coxph_lower95 = coxph_lower95,
+          coxph_upper95 = coxph_upper95,
+          logrank_test = logrank_test,
+          logrank_pval = logrank_pval
+        )
+
+        res <- bind_rows(res, x)
+      },
+      error = function(e) {
+        message('An Error Occurred')
+        print(rowname)
+        print(e)
+      }
+    )
+  }
+
+  res$logrank_padj <- p.adjust(res$logrank_pval, method = "fdr")
+  res$coxph_padj <- p.adjust(res$coxph_p, method = "fdr")
+  res <- res %>%
+    mutate(prognosis = if_else(logrank_padj < 0.05,
+                               if_else(coxph_coef < 0, "poor", "good"),
+                               "no"))
+  return(res)
+}
+
+res=survival_run_batch_by_ratio(TCGA_sample_filtered, tcga_gsva_res, itds$gs_survres)
+
+table(res$prognosis)
+tcga_gs_survres <- res
+
+write_xlsx(tcga_gs_survres,
+           file.path(results_dir, "TCGA_gs_surv_genes_by_ratio.xlsx"))
+
+
+
+tcga_gs_survres$HR=1/(tcga_gs_survres$coxph_exp_coef)
+tcga_gs_survres$up_95=1/(tcga_gs_survres$coxph_lower95)
+tcga_gs_survres$low_95=1/(tcga_gs_survres$coxph_upper95)
+
+
+tcga_gs_survres_sig=tcga_gs_survres[tcga_gs_survres$logrank_pval<0.05,]
+tcga_gs_survres_sig <- tcga_gs_survres_sig[order(tcga_gs_survres_sig$HR), ]
+tcga_gs_survres_sig$variable <- factor(tcga_gs_survres_sig$variable, levels = tcga_gs_survres_sig$variable)
+
+p=ggplot(tcga_gs_survres_sig, aes(x = variable, y = HR, color = -log10(logrank_pval))) +
+  geom_segment(aes(y = low_95, yend = up_95, xend = variable), size = 1) +
+  geom_point(size = 4)  +
+  scale_color_viridis_c(option = "D", direction = 1, name = "p-value") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray") + 
+  coord_flip() +
+  theme_minimal()
+
+f <- file.path(plot_dir, "tcga_surv_gs_lollipop")
+ggsave(paste0(f, ".pdf"), p, width=8, height=10)
+
+
+
+
+df <- tcga_gs_survres %>%
+  arrange(HR) %>%
+  mutate(
+    rank = row_number(),
+    neg_log_pval = -log10(logrank_pval),
+    color_val = ifelse(logrank_pval >= 0.05, NA, neg_log_pval)
+  )
+
+
+p=ggplot(df, aes(x = rank, y = HR)) +
+  geom_point(data = df %>% filter(logrank_pval > 0.05),
+             color = "gray50", size = 3) +
+  geom_point(data = df %>% filter(logrank_pval <= 0.05),
+             aes(color = color_val), size = 3) +
+  scale_color_viridis_c(option = "D", direction = 1,
+                        name = expression(-log[10](p)),
+                        na.value = "gray50") +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
+  coord_cartesian(ylim = c(0.5, 2))+
+  theme_minimal(base_size = 13) +
+  labs(
+    x = "Rank of HR",
+    y = "Hazard Ratio (HR)"
+  )+ geom_text_repel(
+    data = df %>% filter(logrank_pval < 0.01),
+    aes(label = variable),
+    size = 3, max.overlaps = 20
+  )
+p
+f <- file.path(plot_dir, "tcga_surv_gs_scatterplot")
+ggsave(paste0(f, ".pdf"), p, width=7, height=7)
+
+
+
+```
+
+
+## Nirmal data
+```{r Nirmal data}
+
+nirmal_tpm= read.table(file = file.path(geomx_dir,"GSE171888_tpm_csv.txt"), header = TRUE, sep = "", stringsAsFactors = FALSE)
+rownames(nirmal_tpm)=nirmal_tpm$id
+nirmal_tpm=nirmal_tpm[,-1]
+
+
+mart <- useMart("ensembl", dataset = "hsapiens_gene_ensembl")
+
+
+ensembl_ids <- sub("\\..*", "", rownames(nirmal_tpm))
+
+
+annot <- getBM(attributes = c("ensembl_gene_id", "hgnc_symbol"),
+               filters = "ensembl_gene_id",
+               values = ensembl_ids,
+               mart = mart)
+
+nirmal_tpm$ensembl_id <- ensembl_ids
+nirmal_tpm <- left_join(nirmal_tpm, annot, by = c("ensembl_id" = "ensembl_gene_id"))
+nirmal_tpm_clean <- nirmal_tpm[!is.na(nirmal_tpm$hgnc_symbol), ]
+nirmal_tpm_clean$ensembl_id=NULL
+
+nirmal_tpm_clean_avg <- nirmal_tpm_clean %>%
+  group_by(hgnc_symbol) %>%
+  summarise(across(where(is.numeric), mean, na.rm = TRUE), .groups = "drop") %>%
+  filter(hgnc_symbol != "" & !is.na(hgnc_symbol))
+
+nirmal_tpm_final <- as.data.frame(nirmal_tpm_clean_avg)
+rownames(nirmal_tpm_final) <- nirmal_tpm_final$hgnc_symbol
+nirmal_tpm_final$hgnc_symbol <- NULL
+
+nirmal_tpm=nirmal_tpm_final
+
+numeric_order=as.numeric(gsub("S","",colnames(nirmal_tpm)))
+col_order=order(numeric_order)
+nirmal_tpm=nirmal_tpm[,col_order]
+nirmal_log2tpm <- log2(nirmal_tpm + 1)
+#saveRDS(nirmal_log2tpm,file.path(results_dir,"nirmal_log2tpm.rds"))
+
+nirmal_log2tpm=readRDS(file.path(results_dir,"nirmal_log2tpm.rds"))
+
+sample_annot <- c(rep("Melanoma_in_situ", 12), rep("Inflammatory_regression", 16),rep("Brisk_TIL", 16),rep("Invasive_melanoma_boundary", 12),rep("Invasive_melanoma", 16),rep("Exophytic_melanoma", 3),rep("Melanoma_in_situ", 32),rep("Inflammatory_regression", 21),rep("Exophytic_melanoma", 14),rep("Melanoma_in_situ", 53),rep("Inflammatory_regression", 10),rep("Exophytic_melanoma", 17))
+
+# run GSVA analysis
+gs <- c(gs_ext,qcds$gs_pca_all,qcds$gs_pca_unique)
+
+nirmal_log2tpm_mel=as.data.frame(t(nirmal_log2tpm))
+nirmal_log2tpm_mel$sample=sample_annot
+
+nirmal_log2tpm_mel=nirmal_log2tpm_mel[nirmal_log2tpm_mel$sample %in% c("Melanoma_in_situ","Exophytic_melanoma","Invasive_melanoma"),]
+nirmal_log2tpm_mel$sample=NULL
+
+nirmal_log2tpm_mel=as.matrix(t(nirmal_log2tpm_mel))
+
+nirmal_gsva_res <- gsva(GSVA::gsvaParam(nirmal_log2tpm_mel, gs))
+nirmal_gsva_res1=as.data.frame(t(nirmal_gsva_res))
+
+
+sample_annot_df <- data.frame(sample = sample_annot)
+rownames(sample_annot_df) <- paste0("S", seq_len(nrow(sample_annot_df)))
+nirmal_gsva_res1$sample <- sample_annot_df[rownames(nirmal_gsva_res1), "sample"]
+
+nirmal_gsva_res1_mel=nirmal_gsva_res1
+nirmal_gsva_res1_mel$group <- ifelse(
+  nirmal_gsva_res1_mel$sample == "Melanoma_in_situ",
+  "Melanoma_in_situ",
+  "Invasive_melanoma"
+)
+nirmal_gsva_res1_mel$sample=NULL
+
+
+# write
+
+sample_names =unique(nirmal_gsva_res1_mel$group)
+
+for (gs_name in c(names(qcds$gs_pca_unique))){
+  df_final <- nirmal_gsva_res1_mel %>%
+    group_by(group) %>%
+    mutate(row_id = row_number()) %>%
+    ungroup() %>%
+    pivot_wider(
+      id_cols = row_id,
+      names_from = group,
+      values_from = gs_name
+     ) 
+    #%>%
+    # select(-row_id) %>%
+    # bind_rows(setNames(rep(NA, length(sample_names)), sample_names)) %>%
+    # select(all_of(sample_names))
+  write_xlsx(df_final,
+             file.path(results_dir, paste0("Nirmal_mel_subtypes_",gs_name,".xlsx")))
+}
+
+
+```
+
+
+
+
+

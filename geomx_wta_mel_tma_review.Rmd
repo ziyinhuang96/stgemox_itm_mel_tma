@@ -4751,15 +4751,11 @@ ggsave(
 
 # Validation
 
-## TCGA SKCM cohort
+## TCGA SKCM cohort updated
 
 ```{r TCGA data}
 
-TCGA_exp <- read.csv(
-  file = file.path(geomx_dir, "TCGA_exp.csv"),
-  row.names = 1,
-  check.names = FALSE
-)
+TCGA_exp = readRDS(file.path(data_dir, "TCGA-SKCM","TCGA_exp_all.rds"))
 
 TCGA_sample <- read.csv(
   file = file.path(geomx_dir, "TCGA_samples_annot.csv"),
@@ -4767,12 +4763,83 @@ TCGA_sample <- read.csv(
   check.names = FALSE
 )
 
+TCGA_vital_status <- read.delim(
+  file.path(data_dir, "TCGA-SKCM","Overall_Survival_Status.full.txt"),
+  header = TRUE,
+  sep = "\t",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
 
-TCGA_sample_filtered=TCGA_sample[!is.na(TCGA_sample$demographic.days_to_death) & 
-                 TCGA_sample$demographic.days_to_death != 0, ]
-TCGA_sample_filtered$demographic.vital_status=1
-rownames(TCGA_sample_filtered)=TCGA_sample_filtered$library
+TCGA_os <- read.delim(
+  file.path(data_dir, "TCGA-SKCM","KM_Plot__Overall_(months).txt"),
+  header = TRUE,
+  sep = "\t",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
 
+TCGA_sample_type <- read.delim(
+  file.path(data_dir, "TCGA-SKCM","Sample_Type.full.txt"),
+  header = TRUE,
+  sep = "\t",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+
+TCGA_sample$`Sample ID` <- sub("[A-Za-z]$", "", TCGA_sample$sample)
+TCGA_sample <- TCGA_sample %>%
+  left_join(
+    TCGA_sample_type %>%
+      dplyr::select(`Sample ID`, `Sample Type`) %>%
+      distinct(),
+    by = "Sample ID"
+  )
+
+
+TCGA_sample <- TCGA_sample %>%
+  dplyr::left_join(
+    TCGA_os %>%
+      dplyr::select(`Patient ID`, OS_STATUS, OS_MONTHS) %>%
+      dplyr::distinct(),
+    by = c("patient" = "Patient ID")
+  )
+
+TCGA_sample_new <- TCGA_sample %>%
+  dplyr::select(
+    library,
+    patient,
+    sample,
+    study,
+    `Sample Type`,
+    OS_STATUS,
+    OS_MONTHS
+  )
+
+
+
+TCGA_sample_filtered <- TCGA_sample %>%
+  dplyr::filter(
+    !is.na(OS_STATUS),
+    !is.na(OS_MONTHS),
+    `Sample Type` == "Metastatic"
+  )
+
+TCGA_sample_new <- TCGA_sample_new %>%
+  dplyr::mutate(
+    Analysis_Included = ifelse(library %in% TCGA_sample_filtered$library, 1, 0)
+  )
+
+write_xlsx(
+  TCGA_sample_new,
+  file.path(results_dir,"TCGA_sample_anno.xlsx")
+)
+
+TCGA_sample_filtered <- TCGA_sample_filtered %>%
+  dplyr::mutate(
+    vital_status = ifelse(OS_STATUS == "1:DECEASED", 1, 0)
+  )
+TCGA_sample_filtered$os_years = as.numeric(TCGA_sample_filtered$OS_MONTHS)
 
 TCGA_exp=TCGA_exp[,TCGA_sample_filtered$library]
 TCGA_exp=as.matrix(TCGA_exp)
@@ -4788,10 +4855,6 @@ rownames(tcga_gsva_res) <- gsub("HALLMARK_", "H_", rownames(tcga_gsva_res))
 rownames(tcga_gsva_res) <- gsub("GAVISH_", "", rownames(tcga_gsva_res))
 rownames(tcga_gsva_res) <- gsub("METAPROGRAM_", "", rownames(tcga_gsva_res))
 
-
-TCGA_sample_filtered$vital_status=1
-
-TCGA_sample_filtered$os_years=TCGA_sample_filtered$demographic.days_to_death
 
 # survival analysis
 
@@ -4830,7 +4893,8 @@ survival_run_batch_by_ratio_plot <- function(sample_tbl, score_matrix, gs) {
     save_ggsurvplot_pdf(file.path(results_dir,"surv_plots","TCGA"),paste0(rowname,".pdf"),p)
 }}
 
-#survival_run_batch_by_ratio_plot(TCGA_sample_filtered, tcga_gsva_res, itds$gs_survres)
+
+survival_run_batch_by_ratio_plot(TCGA_sample_filtered, tcga_gsva_res, itds$gs_survres)
 
 
 
@@ -4922,13 +4986,14 @@ survival_run_batch_by_ratio <- function(sample_tbl, score_matrix, gs) {
   return(res)
 }
 
+rownames(TCGA_sample_filtered) <- TCGA_sample_filtered$library
 res=survival_run_batch_by_ratio(TCGA_sample_filtered, tcga_gsva_res, itds$gs_survres)
 
 table(res$prognosis)
 tcga_gs_survres <- res
 
 write_xlsx(tcga_gs_survres,
-           file.path(results_dir, "TCGA_gs_surv_genes_by_ratio.xlsx"))
+           file.path(results_dir, "TCGA_gs_surv_genes_by_ratio_updated.xlsx"))
 
 
 
@@ -4949,7 +5014,7 @@ p=ggplot(tcga_gs_survres_sig, aes(x = variable, y = HR, color = -log10(logrank_p
   coord_flip() +
   theme_minimal()
 
-f <- file.path(plot_dir, "tcga_surv_gs_lollipop")
+f <- file.path(plot_dir, "tcga_surv_gs_lollipop_updates")
 ggsave(paste0(f, ".pdf"), p, width=8, height=10)
 
 
@@ -4963,6 +5028,43 @@ df <- tcga_gs_survres %>%
     color_val = ifelse(logrank_pval >= 0.05, NA, neg_log_pval)
   )
 
+label_df <- dplyr::bind_rows(
+  df %>% dplyr::arrange(HR) %>% dplyr::slice_head(n = 5),
+  df %>% dplyr::arrange(desc(HR)) %>% dplyr::slice_head(n = 5)
+) %>%
+  dplyr::distinct(variable, .keep_all = TRUE)
+
+
+p <- ggplot(df, aes(x = rank, y = HR)) +
+  geom_point(
+    data = df %>% filter(logrank_pval > 0.05),
+    color = "gray50",
+    size = 3
+  ) +
+  geom_point(
+    data = df %>% filter(logrank_pval <= 0.05),
+    aes(color = color_val),
+    size = 3
+  ) +
+  scale_color_viridis_c(
+    option = "D",
+    direction = 1,
+    name = expression(-log[10](p)),
+    na.value = "gray50"
+  ) +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
+  #coord_cartesian(ylim = c(0.5, 2)) +
+  theme_minimal(base_size = 13) +
+  labs(
+    x = "Rank of HR",
+    y = "Hazard Ratio (HR)"
+  ) +
+  geom_text_repel(
+    data = label_df,
+    aes(label = variable),
+    size = 3,
+    max.overlaps = Inf
+  )
 
 p=ggplot(df, aes(x = rank, y = HR)) +
   geom_point(data = df %>% filter(logrank_pval > 0.05),
@@ -4973,7 +5075,7 @@ p=ggplot(df, aes(x = rank, y = HR)) +
                         name = expression(-log[10](p)),
                         na.value = "gray50") +
   geom_hline(yintercept = 1, linetype = "dashed", color = "gray40") +
-  coord_cartesian(ylim = c(0.5, 2))+
+  #coord_cartesian(ylim = c(0.5, 2))+
   theme_minimal(base_size = 13) +
   labs(
     x = "Rank of HR",
@@ -4984,7 +5086,7 @@ p=ggplot(df, aes(x = rank, y = HR)) +
     size = 3, max.overlaps = 20
   )
 p
-f <- file.path(plot_dir, "tcga_surv_gs_scatterplot")
+f <- file.path(plot_dir, "tcga_surv_gs_scatterplot_updated")
 ggsave(paste0(f, ".pdf"), p, width=7, height=7)
 
 
